@@ -1,9 +1,8 @@
 /**
- * juneplot.js — a D3 chart pipeline for the house academic style:
+ * juneplot.js: D3 charts for publication-quality figures.
  *   white paper, serif (Lora/Times), stone gridlines, slate ticks,
  *   deep institutional colors, inline legend, figure caption.
  *
- * (The retired dual-theme build with the "fancy" style lives in FANCY/.)
  *
  * Usage (browser):  <script src="d3.v7.min.js"></script>
  *                   <script src="juneplot.js"></script>

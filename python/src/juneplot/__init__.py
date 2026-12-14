@@ -1,4 +1,4 @@
-"""juneplot: a matplotlib house style with palettes, legends, map furniture and a layout check."""
+"""juneplot: palettes, typography, legends and a layout check for publication-quality maps and charts."""
 
 from .core import *  # noqa: F401,F403
 from .core import PALETTES, use  # noqa: F401
