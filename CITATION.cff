@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use this style, palettes or code, please cite it as below."
 title: "juneplot"
-version: 0.1.0
-doi: 10.5281/zenodo.25210711
+version: 0.1.1
+doi: 10.5281/zenodo.25210710
 date-released: "2026-12-14"
 type: software
 license: MIT

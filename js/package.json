@@ -1,6 +1,6 @@
 {
   "name": "juneplot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Palettes, legends and chart functions for publication-quality figures in d3. Every chart returns an SVG node.",
   "main": "src/juneplot.js",
   "files": ["src/juneplot.js", "src/palettes.json", "README.md", "LICENSE"],

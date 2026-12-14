@@ -1,6 +1,6 @@
 # juneplot
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25210711.svg)](https://doi.org/10.5281/zenodo.25210711)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25210710.svg)](https://doi.org/10.5281/zenodo.25210710)
 
 A custom style for maps and charts: colour palettes, typography, legends and chart helpers. juneplot is part of
 June, my custom visualization engine. June brings the map, chart and styling conventions I have used for years
