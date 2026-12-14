@@ -26,7 +26,7 @@
   {
    "id": "botanical",
    "name": "Botanical",
-   "note": "Green first: deep olive, sage, forest, willow, fern, with rosewood and brass for contrast.",
+   "note": "Greens first, with rosewood and brass for contrast.",
    "colors": [
     "#44422d",
     "#8a9a6e",
@@ -49,7 +49,7 @@
   {
    "id": "reading_room",
    "name": "Reading room",
-   "note": "Dark academia: winter shadow, rosewood, ice fishing, mauve, brass, library ink and sage olive.",
+   "note": "Muted and dark, for text-heavy figures.",
    "colors": [
     "#243c4d",
     "#96584e",
@@ -72,7 +72,7 @@
   {
    "id": "fig",
    "name": "Fig",
-   "note": "Low-key and dark: fig, weathered, old brass, cedar, deep olive, clay and peacoat. For figures printed on cream.",
+   "note": "Low-key browns, for figures printed on cream.",
    "colors": [
     "#402120",
     "#a08670",
@@ -95,7 +95,7 @@
   {
    "id": "atlas",
    "name": "Atlas",
-   "note": "Pale fills from old atlas plates, for large areas where full-strength colour would swamp the linework.",
+   "note": "Pale fills for large areas where strong colour would swamp the linework.",
    "colors": [
     "#c9b27c",
     "#a8c0b0",
@@ -118,7 +118,7 @@
   {
    "id": "herbarium",
    "name": "Herbarium",
-   "note": "Land cover, from the Surface Heat figures. Each colour belongs to its class.",
+   "note": "Land cover. Each colour belongs to its class.",
    "colors": [
     "#3f6b45",
     "#7d9a5a",
@@ -144,7 +144,7 @@
   {
    "id": "zoning",
    "name": "Zoning",
-   "note": "Land use, from the Corridors maps, with the residential yellow taken down a step.",
+   "note": "Land use. Each colour belongs to its class.",
    "colors": [
     "#e2c25c",
     "#a14642",
@@ -164,7 +164,7 @@
   {
    "id": "lamplight",
    "name": "Lamplight",
-   "note": "Convocation lifted for a dark ground: slides, night maps, the dark theme of a web figure.",
+   "note": "Convocation lifted for dark grounds.",
    "colors": [
     "#9db4dc",
     "#d9736a",
@@ -768,12 +768,12 @@
    "id": "johto",
    "name": "Johto",
    "style": "dither",
-   "note": "Pokémon Gold, Silver and Crystal. Every colour is snapped to the Game Boy Color's 15-bit space (five bits per channel), previews are drawn in coarse pixels, and ordered dithering fills the space between neighbouring shades.",
+   "note": "Pokémon Gold, Silver and Crystal. Colours are snapped to the Game Boy Color's 15-bit space and dithered.",
    "categorical": [
     {
      "id": "johto",
      "name": "Johto",
-     "note": "Route grass, tall grass, path, sea, roof red, gold, silver, crystal and night.",
+     "note": "Johto towns, routes and sea.",
      "colors": [
       "#58a840",
       "#286830",
@@ -923,12 +923,12 @@
    "id": "hyrule",
    "name": "Hyrule and Termina",
    "style": "lowpoly",
-   "note": "Ocarina of Time and Majora's Mask. Saturated but hazy, the way N64 fog softens everything; previews are drawn as flat-shaded low-poly terrain.",
+   "note": "Ocarina of Time and Majora's Mask. Saturated but hazy, drawn as low-poly terrain.",
    "categorical": [
     {
      "id": "hyrule",
      "name": "Hyrule",
-     "note": "Kokiri green, Hylian blue, Goron red, Triforce gold, Gerudo sand, Sheikah purple, fairy cyan, Lon Lon cream.",
+     "note": "Ocarina of Time regions and races.",
      "colors": [
       "#3f8f3a",
       "#2f5fa8",
@@ -953,7 +953,7 @@
     {
      "id": "termina",
      "name": "Termina",
-     "note": "Moon orange, mask purple, spike lime, heart pink, clock stone, night teal, straw and Stone Tower white.",
+     "note": "Majora's Mask, Termina.",
      "colors": [
       "#d8602a",
       "#6a2f7a",
@@ -1123,12 +1123,12 @@
    "id": "after_dark",
    "name": "After dark",
    "style": "glow",
-   "note": "Neon and night lights. These ramps run dark to bright, for figures on a black ground where the highest values should read as light.",
+   "note": "Neon and night lights. Ramps run dark to bright, for black grounds.",
    "categorical": [
     {
      "id": "cyberpunk",
      "name": "Cyberpunk",
-     "note": "Hot pink, cyan, signal yellow, violet, mint, sodium orange and ice. On black only.",
+     "note": "For black grounds only.",
      "colors": [
       "#ff2a6d",
       "#05d9e8",
