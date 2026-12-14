@@ -1,7 +1,8 @@
 # Notice
 
-This repository does not bundle fonts or third-party data. These are the typefaces the style uses and
-the licences they come with. Check each licence before redistributing the files.
+The Python and d3 packages do not bundle fonts or third-party data. The built guide (`docs/index.html`)
+embeds the three typefaces below as web fonts and includes the example map data listed under Data, under
+their own licences. Check each licence before redistributing them separately.
 
 ## Typefaces
 

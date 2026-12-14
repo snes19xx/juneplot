@@ -1,7 +1,7 @@
 {
   "title": "juneplot",
   "upload_type": "software",
-  "description": "<p>juneplot is open-source software for producing consistent, publication-quality maps and charts. It provides a documented set of colour palettes (categorical, sequential, diverging and bivariate), typographic conventions, legend and map-furniture helpers, and chart functions for Python (matplotlib and geopandas) and JavaScript (d3).</p><p>Sequential and diverging ramps are sampled in the OKLab colour space so that lightness changes evenly between classes. A layout check measures rendered figures to detect overlapping labels, legends and annotations before export.</p><p>juneplot is part of June, a personal visualization engine developed for figures in geography and urban planning research.</p>",
+  "description": "<p>juneplot is open-source software for producing consistent, publication-quality maps and charts. It provides a documented set of colour palettes (categorical, sequential, diverging and bivariate), typographic conventions, legend and map-element helpers, and chart functions for Python (matplotlib and geopandas) and JavaScript (d3).</p><p>Sequential and diverging ramps are sampled in the OKLab colour space so that lightness changes evenly between classes. A layout check measures rendered figures to detect overlapping labels, legends and annotations before export.</p><p>juneplot is part of June, a personal visualization engine developed for figures in geography and urban planning research.</p>",
   "creators": [{ "name": "Bhandari, Sandesh", "orcid": "0009-0003-5467-1336" }],
   "license": "mit",
   "keywords": ["data visualization", "cartography", "color palettes", "matplotlib", "d3"]

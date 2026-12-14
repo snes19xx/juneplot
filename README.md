@@ -1,6 +1,8 @@
 # juneplot
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25210710.svg)](https://doi.org/10.5281/zenodo.25210710)
+[![PyPI](https://img.shields.io/pypi/v/juneplot?logo=python&logoColor=white&label=PyPI)](https://pypi.org/project/juneplot/)
+[![npm](https://img.shields.io/npm/v/juneplot?logo=javascript&logoColor=white&label=npm)](https://www.npmjs.com/package/juneplot)
 
 A custom style for maps and charts: colour palettes, typography, legends and chart helpers. juneplot is part of
 June, my custom visualization engine. June brings the map, chart and styling conventions I have used for years
@@ -11,17 +13,17 @@ into one wrapper. I named it June because I like the name.
 | `python/` | matplotlib and geopandas helpers                            |
 | `js/`     | d3 chart functions that return SVG                          |
 | `data/`   | `palettes.json`, the palette definitions both packages read |
-| `docs/`   | the guide (to be added)                                     |
+| `docs/`   | the built guide, `index.html`, served by GitHub Pages       |
 
 ## Install
 
-Python 3.10 or newer:
+Python 3.10 or newer, from [PyPI](https://pypi.org/project/juneplot/):
 
 ```sh
 pip install juneplot            # add geopandas for maps: pip install "juneplot[maps]"
 ```
 
-JavaScript, with d3 version 7:
+JavaScript, from [npm](https://www.npmjs.com/package/juneplot), with d3 version 7:
 
 ```sh
 npm install juneplot d3
@@ -69,7 +71,7 @@ jp.save(fig, "births.png")                        # refuses to write while label
 | `jp.classed(id, edges)` | colormap and norm with one class per interval |
 | `jp.names()` | every palette id, by kind |
 | `jp.class_bar`, `jp.key_legend`, `jp.place_legend` | legends |
-| `jp.map_figure`, `jp.scalebar`, `jp.north_arrow` | map figure and furniture |
+| `jp.map_figure`, `jp.scalebar`, `jp.north_arrow` | map figure and map elements |
 | `jp.check(fig)`, `jp.save(fig, path)` | layout check, and a save that runs it first |
 
 ## Command line
@@ -132,4 +134,4 @@ and each tagged release gets a Zenodo DOI.
 ## Licences
 
 Code: MIT (`LICENSE`). Palettes and guide text: CC BY 4.0 (`LICENSE-CONTENT.md`).
-Typefaces and example data have their own terms (`NOTICE.md`); none are bundled.
+Typefaces and example data have their own terms (`NOTICE.md`). The packages bundle neither; the built guide embeds both.

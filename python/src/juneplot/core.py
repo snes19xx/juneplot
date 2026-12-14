@@ -1,4 +1,4 @@
-"""Palettes, typography, legends and map furniture for matplotlib and geopandas, with a layout
+"""Palettes, typography, legends and map elements for matplotlib and geopandas, with a layout
 check that finds overlaps by measurement. See the repository README for usage."""
 
 from __future__ import annotations

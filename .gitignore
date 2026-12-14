@@ -9,6 +9,9 @@ node_modules/
 *.ttf
 *.woff2
 
+# guide source (only the built docs/index.html is published)
+guide/
+
 # work in progress
 wip/
 drafts/
