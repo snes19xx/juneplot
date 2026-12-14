@@ -1,6 +1,10 @@
 # juneplot
 
-A custom style for maps and charts: colour palettes, typography, legends and chart helpers.
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25210711.svg)](https://doi.org/10.5281/zenodo.25210711)
+
+A custom style for maps and charts: colour palettes, typography, legends and chart helpers. juneplot is part of
+June, my custom visualization engine. June brings the map, chart and styling conventions I have used for years
+into one wrapper. I named it June because I like the name.
 
 | Folder    | What                                                        |
 | --------- | ----------------------------------------------------------- |
@@ -18,9 +22,3 @@ and each tagged release gets a Zenodo DOI.
 
 Code: MIT (`LICENSE`). Palettes and guide text: CC BY 4.0 (`LICENSE-CONTENT.md`).
 Typefaces and example data have their own terms (`NOTICE.md`); none are bundled.
-
-## Releasing
-
-1. Run `python scripts/sync_data.py` after editing `data/palettes.json`.
-2. Fill in the `TODO` fields in `CITATION.cff`, `.zenodo.json` and `NOTICE.md`.
-3. Tag a release on GitHub. With the Zenodo GitHub integration switched on, Zenodo archives it and mints a DOI.
