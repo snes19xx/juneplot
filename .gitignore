@@ -1,0 +1,17 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+node_modules/
+.DS_Store
+*.otf
+*.ttf
+*.woff2
+
+# work in progress
+wip/
+drafts/
+scratch/
+*.tmp
+.env

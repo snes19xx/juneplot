@@ -1,0 +1,8 @@
+{
+  "title": "juneplot",
+  "upload_type": "software",
+  "description": "A house style for maps and charts: palettes, typography, legends and chart helpers for matplotlib and d3.",
+  "creators": [{ "name": "Bhandari, Sandesh", "orcid": "0009-0003-5467-1336" }],
+  "license": "mit",
+  "keywords": ["data visualization", "cartography", "color palettes", "matplotlib", "d3"]
+}
