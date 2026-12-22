@@ -327,3 +327,21 @@ def test_the_scale_bar_stays_true_when_the_map_shrinks(cells):
         assert _bar_is_true(june.map(cells, colour="kind", title="A title", **kw))
     f = june.multipanel(june.map(cells, colour="n", north=True), june.map(cells, colour="m"), height=3)
     assert _bar_is_true(f.panels[0])
+
+
+@pytest.mark.parametrize("crs, name", [(None, "natearth"), (8857, "eqearth"), ("+proj=robin +lon_0=10", "robin")])
+def test_a_world_map_has_a_globe_and_no_scale_bar(crs, name):
+    bands = gpd.GeoDataFrame({"v": [1.0, 2.0, 3.0]}, crs=4326,
+                             geometry=[box(-170, 0, -60, 60), box(-50, -40, 50, 60), box(60, -40, 170, 50)])
+    f = june.map(bands, colour="v", crs=crs)
+    assert f.map["place"][0] and "drawn" not in f.map
+    globe = next(c for c in f.ax.collections if c.get_gid() == "juneplot-base")
+    (x0, y0), (x1, y1) = globe.get_paths()[0].get_extents().get_points()
+    lim = f.ax.get_xlim()
+    assert lim[0] < x0 < x1 < lim[1] and 1.7 < (x1 - x0) / (y1 - y0) < 2.2
+    assert maps._Frame(bands, crs, 0).crs.to_dict()["proj"] == name
+    _clean(f)
+
+
+def test_part_of_the_world_has_no_globe(cells):
+    assert not [c for c in june.map(cells, colour="n").ax.collections if c.get_gid() == "juneplot-base"]

@@ -286,3 +286,14 @@ test("an inset goes under the scale bar when the corners are full", async () => 
     assert.ok(got.under > 0 && got.under < 20 && Math.abs(got.left) < 3 && got.inside > 0, `${more} ${JSON.stringify(got)}`);
   }
 });
+
+test("a world map has a globe and no scale bar", async () => {
+  for (const more of ["", ", crs: d3.geoEqualEarth()"]) {
+    const got = await draw(`june.map(countries, {colour: "life"${more}})`);
+    assert.deepEqual(got.problems, []);
+    assert.equal(await page.locator("svg .june-globe").count(), 1);
+    assert.ok(!got.text.some((t) => t.endsWith(" km")));
+  }
+  await draw(`june.map(africa, {colour: "urban"})`);
+  assert.equal(await page.locator("svg .june-globe").count(), 0);
+});

@@ -76,8 +76,8 @@ function suited(list, given, rotate) {
   const [[w, s], [e, n]] = d3.geoBounds(collection(list));
   const wide = e >= w ? e - w : e - w + 360;
   const [lon, lat] = [w + wide / 2, (s + n) / 2];
-  const world = !given && wide > 150;
-  const projection = given ?? (world ? d3.geoEqualEarth() : wide > 9 || n - s > 15 ? d3.geoAzimuthalEqualArea().rotate([-lon, -lat])
+  const world = wide > 150;
+  const projection = given ?? (world ? d3.geoNaturalEarth1() : wide > 9 || n - s > 15 ? d3.geoAzimuthalEqualArea().rotate([-lon, -lat])
     : d3.geoTransverseMercator().rotate([-lon, -lat]));
   if (projection.angle) projection.angle(rotate);
   projection.scale(FINE).translate([0, 0]);
@@ -153,6 +153,8 @@ export function compose(layers, o, shared = {}) {
     // a base the data spread across is shown whole; a larger one is cropped to the data
     if (x1 - x0 > (c - a) / 2 && y1 - y0 > (d - b) / 2) [x0, y0, x1, y1] = [Math.min(x0, a), Math.min(y0, b), Math.max(x1, c), Math.max(y1, d)];
   }
+  const globe = world ? { type: "Sphere" } : null;
+  if (globe && !o.extent) [[x0, y0], [x1, y1]] = d3.geoPath(projection).bounds(globe);
   const pad = 0.015 * Math.max(x1 - x0, y1 - y0) || 1;
   const box = [[x0 - pad, x1 + pad], [y0 - pad, y1 + pad]];
   const edges = outline.flatMap((list) => (kindOf(list) === "Polygon" ? outerEdges(list) : list.map((f) => f.geometry.coordinates)))
@@ -179,6 +181,10 @@ export function compose(layers, o, shared = {}) {
     occupied: (sx, sy) => ({ ...merge(parts.map((p) => p.occupied(sx, sy))), base: baseShapes(sx, sy) }),
     marks(g, sx, sy, move) {
       const path = onPage(sx, sy);
+      if (globe) {
+        const el = g.append("path").attr("class", "june-globe").attr("d", path(globe)).attr("fill", "none").attr("stroke", grey(0.35)).attr("stroke-width", 0.6);
+        move.fade(el, 0, 0, 0, 0.6);
+      }
       base.forEach((list, k) => {
         const kind = kindOf(list);
         const lines = kind === "LineString";

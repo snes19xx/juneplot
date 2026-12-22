@@ -15,6 +15,7 @@ from . import core
 RASTERS = (".tif", ".tiff", ".vrt", ".img", ".asc")
 NORTH = ("arrow", "half_dart", "tilted_dart", "paper_plane", "star", "meridian")
 SCALEBARS = ("alternating", "hairline", "double", "plain")
+WHOLE_WORLD = ("natearth", "natearth2", "eqearth", "robin", "moll", "wintri", "eck3", "eck4", "kav7", "wag4", "hammer", "aitoff")
 SMALL = 4.0  # inches; narrower maps get the plain scale bar
 NO_DATA = "No data"
 
@@ -110,7 +111,8 @@ class _Frame:
 
     def __init__(self, first, crs, rotate):
         from pyproj import CRS
-        self.world = False
+        w, _, e, _ = first.to_crs(4326).total_bounds
+        self.world = e - w > 150
         if crs is not None:
             self.crs = CRS.from_user_input(crs)
             if self.crs.is_geographic:
@@ -129,12 +131,26 @@ class _Frame:
         """The local UTM zone; an equal-area projection where that would distort."""
         from pyproj import CRS
         w, s, e, n = first.to_crs(4326).total_bounds
-        if e - w > 150:
-            self.world = True
-            return CRS.from_epsg(8857)
+        if self.world:
+            return CRS.from_proj4("+proj=natearth +lon_0=0 +datum=WGS84 +units=m")
         if e - w > 9 or n - s > 15:
             return CRS.from_proj4(f"+proj=laea +lat_0={(s + n) / 2:.4f} +lon_0={(w + e) / 2:.4f} +datum=WGS84 +units=m")
         return CRS.from_user_input(first.to_crs(4326).estimate_utm_crs())
+
+    def globe(self):
+        """The edge of the world in the map's projection, or None when it isn't one that shows the whole world."""
+        way = self.crs.to_dict()
+        if not self.world or way.get("proj") not in WHOLE_WORLD:
+            return None
+        from shapely.geometry import LineString
+        up, mid = np.linspace(-90, 90, 181), way.get("lon_0", 0)
+        across = np.linspace(-180, 180, 91)[1:-1]
+        x = np.concatenate([np.full(181, -180.0), across, np.full(181, 180.0), across[::-1]])
+        y = np.concatenate([up, np.full(89, 90.0), up[::-1], np.full(89, -90.0)])
+        from pyproj import Proj
+        px, py = Proj(self.crs)(mid + x * (1 - 1e-9), y)
+        g = _geopandas().GeoDataFrame(geometry=[LineString(np.column_stack([px, py])[[*range(len(px)), 0]])], crs=self.crs)
+        return self.place(g)
 
     def place(self, g):
         g = g.to_crs(self.crs)
@@ -206,6 +222,9 @@ def _compose(layers, frame, title, width, height):
     f.map = dict(fixed=height is not None, metre=fr.metre, tallest=1.15)
 
     under = []
+    globe = fr.globe()
+    if globe is not None:
+        _lines(ax, globe.geometry, 0.4, "juneplot-base", color=_mix(0.35), lw=0.6)
     for k, g in enumerate(_listed(frame["base"])):
         g = fr.place(_vector(g, "base"))
         _draw_base(ax, g, k)
@@ -230,6 +249,8 @@ def _compose(layers, frame, title, width, height):
         # a base the data spread across is shown whole; a larger one is cropped to the data
         if x1 - x0 > (a[2] - a[0]) / 2 and y1 - y0 > (a[3] - a[1]) / 2:
             x0, y0, x1, y1 = min(x0, a[0]), min(y0, a[1]), max(x1, a[2]), max(y1, a[3])
+    if globe is not None:
+        x0, y0, x1, y1 = globe.total_bounds
     if frame["extent"] is not None:
         x0, y0, x1, y1 = _extent(frame["extent"], shapes.get(0, None) if 0 in shapes else rasters[0].corners, fr)
     pad = 0.015 * max(x1 - x0, y1 - y0) or 1.0
