@@ -297,3 +297,13 @@ test("a world map has a globe and no scale bar", async () => {
   await draw(`june.map(africa, {colour: "urban"})`);
   assert.equal(await page.locator("svg .june-globe").count(), 0);
 });
+
+test("extent: takes a layer as well as four numbers", async () => {
+  const shape = async (extent) => {
+    assert.deepEqual((await draw(`june.map(cities, {base: [south_america], extent: ${extent}})`)).problems, []);
+    return page.evaluate("document.querySelector('svg').june.spec.map.shape");
+  };
+  const whole = await shape("south_america");
+  assert.ok(await shape("cities") < whole);
+  assert.ok(Math.abs(await shape("[-82, -56, -34, 13]") / whole - 1) < 0.2);
+});

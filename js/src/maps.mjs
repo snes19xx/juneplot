@@ -143,7 +143,7 @@ export function compose(layers, o, shared = {}) {
     const e = o.extent;
     const four = Array.isArray(e) && e.length === 4 && e.every((v) => typeof v === "number");
     const edge = (a, b) => d3.range(21).map((k) => [a[0] + ((b[0] - a[0]) * k) / 20, a[1] + ((b[1] - a[1]) * k) / 20]);
-    const [a, b, c, d] = e;
+    const [a, b, c, d] = four ? e : [];
     boxes = [four ? bounds([{ type: "Feature", properties: {}, geometry: { type: "LineString",
       coordinates: [...edge([a, b], [c, b]), ...edge([c, b], [c, d]), ...edge([c, d], [a, d]), ...edge([a, d], [a, b])] } }]) : bounds(features(e, "extent"))];
   }
