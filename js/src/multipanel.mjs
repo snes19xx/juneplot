@@ -1,7 +1,7 @@
 // Several charts in one figure, with shared legends, colours and scales.
 import * as d3 from "d3";
 import { layout, natural, paint } from "./layout.mjs";
-import { keyItems, keyLegend, makeScale, scaleLegend } from "./legends.mjs";
+import { centred, keyItems, keyLegend, makeScale, scaleLegend } from "./legends.mjs";
 import { motion, still } from "./motion.mjs";
 import { JuneError } from "./numbers.mjs";
 import { CLASSED, DIVERGING, FRAMED, fixedTitle, legendName, placedTitle } from "./read.mjs";
@@ -82,7 +82,7 @@ export function arrange(rows, o, w) {
     if (bar?.side) bar.paint(sheet, w - PAD - bar.w, Math.max(top, top + (high - bar.h) / 2));
     let y = h - PAD - d3.sum(under, (k) => k.h) - 10 * (under.length - 1);
     for (const k of under) {
-      k.paint(sheet, mid - k.w / 2, y);
+      k.paint(sheet, centred(k, left, left + area), y);
       y += k.h + 10;
     }
     return moves;

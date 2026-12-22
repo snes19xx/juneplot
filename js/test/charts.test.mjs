@@ -264,3 +264,14 @@ test("a small map gets the plain scale bar", async () => {
     assert.equal(await page.locator("svg .june-scale").count(), plain, more);
   }
 });
+
+test("a colour bar in its own row is centred, with No data to its right", async () => {
+  for (const code of [`june.map(africa, {colour: "urban"})`,
+    `june.multipanel(june.map(africa, {colour: "urban"}), june.map(africa, {colour: "urban"}))`]) {
+    assert.deepEqual((await draw(code)).problems, []);
+    const off = await page.evaluate(`(() => { const svg = document.querySelector("svg").getBoundingClientRect();
+      const bar = [...document.querySelectorAll('svg rect[height="8"]')].map((e) => e.getBoundingClientRect());
+      return (Math.min(...bar.map((b) => b.left)) + Math.max(...bar.map((b) => b.right))) / 2 - (svg.left + svg.right) / 2; })()`);
+    assert.ok(Math.abs(off) < 3, `${off} off centre`);
+  }
+});

@@ -31,6 +31,7 @@ class _Strip:
         self.fig, self.name = fig, name
         self.box = Bbox(box.get_points() / fig.dpi).padded(0.02)
         self.w, self.h = self.box.width, self.box.height
+        self.mid = self.w / 2  # what is centred, from the left edge
 
     def image(self, dpi):
         return _image(self.fig, dpi, bbox_inches=self.box)
@@ -161,7 +162,7 @@ def multipanel(*charts, title=None, legend="auto", legend_title=None, xlabel=Non
         parts.append((side, w - PAD - side.w, max(y0, middle - side.h / 2)))
         y = max(y, y0 + side.h + 0.12)
     for s in foot:
-        parts.append((s, mid - s.w / 2, y))
+        parts.append((s, max(PAD, min(mid - s.mid, w - PAD - s.w)), y))
         y += s.h + 0.12
     m = MultiPanel(title, panels, parts, (w, float(y - 0.12 + PAD)))
     for f in given:
@@ -388,7 +389,10 @@ def _scale_strip(w, kind, args):
     else:
         cax = C._value_legend(fig, kind, *args["classes"], args["values"], args["center"])
     if args["missing"]:
-        return _Strip(fig, cax, "the shared legend", no_data_key(cax, kind))
+        strip = _Strip(fig, cax, "the shared legend", no_data_key(cax, kind))
+        q = cax.get_position()
+        strip.mid = (q.x0 + q.x1) / 2 * fig.get_figwidth() - strip.box.x0
+        return strip
     return _Strip(fig, cax, "the shared legend")
 
 

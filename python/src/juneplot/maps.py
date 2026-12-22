@@ -657,20 +657,11 @@ def scale_bar(f, style):
     tall = 1.1 * fs if plain else (3.1 if style == "double" else 1.9) * fs + 4
     x, y = _under_the_left(f, left, need, tall)
     below = p.y0 * fh - y
-    under = [a for a in fig.axes if a is not ax and a.get_label() == "juneplot-legend" and a.get_position().y1 <= p.y0]
-    x0 = x1 = 0
-    free = p.y0 * fh - 4
-    if under:
-        fig.canvas.draw()
-        drawn = [a.get_tightbbox() for a in under]
-        free = p.y0 * fh - max(b.y1 for b in drawn) * 72 / fig.dpi - 8
-        x0, x1 = min(b.x0 for b in drawn) / fig.bbox.width, max(b.x1 for b in drawn) / fig.bbox.width
+    under, x0, x1, high = _under_map(f)
+    free = p.y0 * fh - (high * fh + 8 if under else 4)
     beside = below > 0 and under and x + need + 24 + (x1 - x0) * fw <= p.x1 * fw
-    # at the right end beside the bar, otherwise in line with it
-    move = p.x1 - x1 if beside else min((x + left) / fw - x0, p.x1 - x1)
-    for a in under:
-        q = a.get_position()
-        a.set_position([q.x0 + move, q.y0, q.width, q.height])
+    if beside:
+        _shift(under, p.x1 - x1)
     if below > 0:
         if beside:
             more = max(0, below + 5 - p.y0 * fh) / 72
@@ -682,6 +673,31 @@ def scale_bar(f, style):
             x, y = _under_the_left(f, left, need, tall)
     metres = (ax.get_xlim()[1] - ax.get_xlim()[0]) * f.map["metre"]
     _scale(_cax(fig, x, y, need, tall), style, left, ax.get_position().width * fw * length / metres, length, label, fs)
+
+
+def _under_map(f):
+    """The legends under the map, and their left, right and top edges as shares of the figure."""
+    fig, ax = f.fig, f.ax
+    under = [a for a in fig.axes if a is not ax and a.get_label() == "juneplot-legend" and a.get_position().y1 <= ax.get_position().y0]
+    if not under:
+        return under, 0, 0, 0
+    fig.canvas.draw()
+    drawn = [a.get_tightbbox() for a in under]
+    return (under, min(b.x0 for b in drawn) / fig.bbox.width, max(b.x1 for b in drawn) / fig.bbox.width,
+            max(b.y1 for b in drawn) / fig.bbox.height)
+
+
+def _shift(axes, by):
+    for a in axes:
+        q = a.get_position()
+        a.set_position([q.x0 + by, q.y0, q.width, q.height])
+
+
+def centre_legend(f, cax):
+    """Centre a legend under the map. A No data key hangs to its right, and pushes it left only when it has to."""
+    under, _, x1, _ = _under_map(f)
+    p, q = f.ax.get_position(), cax.get_position()
+    _shift(under, min((p.x0 + p.x1 - q.x0 - q.x1) / 2, p.x1 - x1))
 
 
 def _under_the_left(f, left, w, h):

@@ -1391,6 +1391,8 @@ def _finish(f, *specs):
                 cax = _value_legend(fig, st, *sp["classes"], sp["values"], sp.get("center"))
             if sp.get("missing"):
                 maps.no_data_key(cax, st)
+            if f.map:
+                maps.centre_legend(f, cax)
         elif st in ("keybox", "plate"):
             h, lab = _handles(sp["cmap"], sp["symbol"], st)
             h, lab = h + [e[0] for e in sp.get("extra", ())], lab + [e[1] for e in sp.get("extra", ())]

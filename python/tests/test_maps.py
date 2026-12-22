@@ -280,3 +280,18 @@ def test_a_small_map_gets_the_plain_scale_bar(cells):
     f = june.map(cells, colour="kind", width="half", scalebar="hairline")
     assert len(numbers(f)) == 2
     _clean(f)
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_legend_in_its_own_row_is_centred_under_the_map(cells, missing):
+    if missing:
+        cells.loc[0, "n"] = np.nan
+    f = june.map(cells, colour="n", scalebar=False)
+    bar = maps._under_map(f)[0][0].get_position()
+    p = f.ax.get_position()
+    assert (bar.x0 + bar.x1) / 2 == pytest.approx((p.x0 + p.x1) / 2, abs=0.005)
+    _clean(f)
+    m = june.multipanel(june.map(cells, colour="n"), june.map(cells, colour="n"))
+    strip, x, _ = next(q for q in m.parts if not hasattr(q[0], "ax"))
+    assert x + strip.mid == pytest.approx(m.size[0] / 2, abs=0.02)
+    assert m.check() == []

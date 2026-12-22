@@ -1,6 +1,6 @@
 // One chart's layout: margins, scales, ticks and legends, then painting. All lengths in points.
 import * as d3 from "d3";
-import { circlesLegend, keyItems, keyLegend, scaleLegend, statsLegend } from "./legends.mjs";
+import { centred, circlesLegend, keyItems, keyLegend, scaleLegend, statsLegend } from "./legends.mjs";
 import { still } from "./motion.mjs";
 import { multiples, numberFormat, textFormat, ticks } from "./numbers.mjs";
 import { scaleBar } from "./maps.mjs";
@@ -295,7 +295,7 @@ export function paint(sheet, l, x0, y0) {
   }
   l.bar?.paint(sheet, x0 + l.barAt[0], y0 + l.barAt[1], move);
   if (l.scaleKey?.side) l.scaleKey.paint(sheet, x0 + w - 0.5 * s - l.scaleKey.w, Math.max(y0 + 7, (top + bottom - l.scaleKey.h) / 2));
-  else if (l.scaleKey) l.scaleKey.paint(sheet, l.bar ? Math.min(right - l.scaleKey.w, l.together ? Infinity : x0 + l.barAt[0] + l.bar.left) : left, y0 + h - 5 - l.scaleKey.h);
+  else if (l.scaleKey) l.scaleKey.paint(sheet, l.together ? right - l.scaleKey.w : spec.map ? centred(l.scaleKey, left, right) : left, y0 + h - 5 - l.scaleKey.h);
 }
 
 function direct(sheet, ends, sx, sy, move) {

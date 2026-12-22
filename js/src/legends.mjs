@@ -117,6 +117,9 @@ const rect = (g, x, y, w, h, fill) => g.append("rect").attr("x", x).attr("y", y)
 const rule = (g, x1, y1, x2, y2, width = 0.5, stroke = style.muted) => g.append("line").attr("x1", x1).attr("x2", x2).attr("y1", y1)
   .attr("y2", y2).attr("stroke", stroke).attr("stroke-width", width);
 
+/** The left edge of a legend between left and right: its bar in the middle, a No data key to the right of it. */
+export const centred = (l, left, right) => Math.max(left, Math.min((left + right) / 2 - (l.mid ?? l.w / 2), right - l.w));
+
 /** The legend of a colour scale. side is true for the ones that stand beside the chart. */
 export function scaleLegend(kind, scale, room, figure) {
   const make = { classbar, ladder, colourbar: smoothBar, ruler: smoothBar, histogram: counts, dotstrip: counts, wedge, ledger, polarity,
@@ -129,7 +132,7 @@ export function scaleLegend(kind, scale, room, figure) {
   // a grey key for shapes with no value
   const s = small();
   const key = 1.5 * s + textWidth("No data", s);
-  return { side, w: side ? Math.max(legend.w, key) : legend.w + 1.8 * s + key, h: legend.h + (side ? 2.2 * s : 0), paint(sheet, x, y) {
+  return { side, mid: legend.w / 2, w: side ? Math.max(legend.w, key) : legend.w + 1.8 * s + key, h: legend.h + (side ? 2.2 * s : 0), paint(sheet, x, y) {
     legend.paint(sheet, x, y);
     const [kx, ky] = side ? [x, y + legend.h + 1.2 * s] : [x + legend.w + 1.8 * s, y + titleRow()];
     rect(sheet.g, kx, ky, 0.95 * s, 0.95 * s, d3.interpolateRgb(style.paper, style.ink)(0.13));
