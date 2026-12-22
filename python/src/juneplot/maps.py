@@ -1,0 +1,787 @@
+"""june.map draws polygons, points, lines and rasters; june.overlay puts several maps on top of each other."""
+
+import math
+from pathlib import Path
+
+import matplotlib as mpl
+import numpy as np
+from matplotlib.collections import LineCollection, PathCollection
+from matplotlib.patches import Rectangle
+from matplotlib.path import Path as MplPath
+
+from . import charts as C
+from . import core
+
+RASTERS = (".tif", ".tiff", ".vrt", ".img", ".asc")
+NORTH = ("arrow", "half_dart", "tilted_dart", "paper_plane", "star", "meridian")
+SCALEBARS = ("alternating", "hairline", "double")
+NO_DATA = "No data"
+
+
+@C._no_stray_figure
+def map(data, colour=None, color=None, group=None, size=None, base=None, outline=None, labels=None,  # noqa: A001
+        extent=None, inset=None, rotate=0, north=None, scalebar=True, crs=None, breaks=None, classes=6, center=None,
+        order=None, palette=None, title=None, unit=None, legend="auto", legend_title=None, width="full", height=None,
+        format=None):
+    """Draw a map of polygons, points, lines or a raster. data is a GeoDataFrame or a file path. colour= is a
+    column of categories or numbers, or two number columns; size= is a number column for circles or line widths."""
+    grp = C._group_arg(*(tuple(c) if isinstance(c, list) else c for c in (colour, color, group)))
+    layer = dict(data=data, colour=grp, size=size, labels=labels, breaks=breaks, classes=classes, center=center, order=order,
+                 palette=palette, unit=unit, legend=legend, legend_title=legend_title, format=format)
+    frame = dict(base=base, outline=outline, extent=extent, inset=inset, rotate=rotate, north=north, scalebar=scalebar, crs=crs)
+    return _compose([layer], frame, title, width, height)
+
+
+@C._no_stray_figure
+def overlay(*maps, title=None, width="full", height=None):
+    """Draw maps on top of each other, the first at the bottom. The first map sets the projection, rotation and
+    extent; base layers, outlines and legends of all of them are drawn."""
+    if len(maps) == 1 and isinstance(maps[0], (list, tuple)):
+        maps = tuple(maps[0])
+    for f in maps:
+        if not isinstance(f, C.Figure) or not getattr(f, "layers", None):
+            raise C.JuneError("june.overlay takes maps: a = june.map(...), b = june.map(...), then june.overlay(a, b)")
+    if len(maps) < 2:
+        raise C.JuneError("june.overlay needs two or more maps")
+    frame = {**maps[0].frame}
+    for f in maps[1:]:
+        for key in ("base", "outline"):
+            frame[key] = [*_listed(frame[key]), *_listed(f.frame[key])]
+        for key in ("inset", "north", "extent"):
+            frame[key] = f.frame[key] if frame[key] is None else frame[key]
+    out = _compose([layer for f in maps for layer in f.layers], frame, title, width, height)
+    for f in maps:
+        if f in C._waiting:
+            C._waiting.remove(f)
+    return out
+
+
+def _listed(x):
+    return [] if x is None else [*x] if isinstance(x, (list, tuple)) else [x]
+
+
+# reading
+
+def _geopandas():
+    try:
+        import geopandas
+    except ImportError:
+        raise C.JuneError('june.map needs geopandas: pip install "juneplot[maps]"') from None
+    return geopandas
+
+
+def _is_raster(data):
+    return isinstance(data, (str, Path)) and Path(data).suffix.lower() in RASTERS
+
+
+def _vector(data, name="data"):
+    gpd = _geopandas()
+    if isinstance(data, (str, Path)):
+        if not Path(data).exists():
+            raise C.JuneError(f"{name}: no file {data}")
+        data = gpd.read_file(data)
+    if isinstance(data, gpd.GeoSeries):
+        data = gpd.GeoDataFrame(geometry=data)
+    if not isinstance(data, gpd.GeoDataFrame):
+        raise C.JuneError(f"{name} must be a GeoDataFrame or the path of a map file, not {type(data).__name__}")
+    data = data[data.geometry.notna() & ~data.geometry.is_empty]
+    if data.empty:
+        raise C.JuneError(f"{name} has no shapes to draw")
+    if data.crs is None:
+        raise C.JuneError(f"{name} has no projection. Set the one it was made in, for example "
+                          f"{name}.set_crs(4326) for longitude and latitude")
+    return data
+
+
+def _kind(g):
+    kinds = {t.replace("Multi", "").replace("LinearRing", "LineString") for t in g.geom_type.unique()}
+    if len(kinds) > 1:
+        raise C.JuneError(f"the data mix {' and '.join(sorted(kinds))} shapes; draw each kind with its own june.map and "
+                          "combine them with june.overlay")
+    kind = kinds.pop()
+    if kind not in ("Polygon", "Point", "LineString"):
+        raise C.JuneError(f"june.map draws polygons, points and lines, not {kind}")
+    return kind
+
+
+class _Frame:
+    """The projection and rotation every layer of a map shares."""
+
+    def __init__(self, first, crs, rotate):
+        from pyproj import CRS
+        self.world = False
+        if crs is not None:
+            self.crs = CRS.from_user_input(crs)
+            if self.crs.is_geographic:
+                raise C.JuneError(f"crs={crs!r} is longitude and latitude, which a map can't be measured in; use a projected one, "
+                                  "or leave crs= out")
+        else:
+            source = CRS.from_user_input(first.crs)
+            # Web Mercator distances are wrong away from the equator
+            self.crs = self._suited(first) if source.is_geographic or source.to_epsg() == 3857 else source
+        self.metre = self.crs.axis_info[0].unit_conversion_factor or 1.0
+        self.rotate = float(rotate or 0)
+        x0, y0, x1, y1 = first.to_crs(self.crs).total_bounds
+        self.origin = ((x0 + x1) / 2, (y0 + y1) / 2)
+
+    def _suited(self, first):
+        """The local UTM zone; an equal-area projection where that would distort."""
+        from pyproj import CRS
+        w, s, e, n = first.to_crs(4326).total_bounds
+        if e - w > 150:
+            self.world = True
+            return CRS.from_epsg(8857)
+        if e - w > 9 or n - s > 15:
+            return CRS.from_proj4(f"+proj=laea +lat_0={(s + n) / 2:.4f} +lon_0={(w + e) / 2:.4f} +datum=WGS84 +units=m")
+        return CRS.from_user_input(first.to_crs(4326).estimate_utm_crs())
+
+    def place(self, g):
+        g = g.to_crs(self.crs)
+        if self.rotate:
+            g = g.set_geometry(g.geometry.rotate(self.rotate, origin=self.origin))
+        return g
+
+
+class _Raster:
+    """A band read at a size a figure can show, in the map's projection."""
+
+    def __init__(self, path):
+        try:
+            import rasterio
+        except ImportError:
+            raise C.JuneError('rasters need rasterio: pip install "juneplot[maps]"') from None
+        from shapely.geometry import box
+        if not Path(path).exists():
+            raise C.JuneError(f"data: no file {path}")
+        with rasterio.open(path) as src:
+            if src.crs is None:
+                raise C.JuneError(f"{Path(path).name} has no projection")
+            shrink = max(1, max(src.width, src.height) / 2400)
+            shape = (round(src.height / shrink), round(src.width / shrink))
+            self.values = src.read(1, out_shape=shape, masked=True).astype(float).filled(np.nan)
+            self.transform = src.transform * src.transform.scale(src.width / shape[1], src.height / shape[0])
+            self.crs, bounds = src.crs, src.bounds
+        self.corners = _geopandas().GeoDataFrame(geometry=[box(*bounds)], crs=self.crs)
+
+    def place(self, frame):
+        from rasterio.warp import Resampling, calculate_default_transform, reproject
+        from rasterio.crs import CRS
+        to = CRS.from_wkt(frame.crs.to_wkt())
+        if to != self.crs:
+            h, w = self.values.shape
+            left, top = self.transform * (0, 0)
+            right, bottom = self.transform * (w, h)
+            transform, w2, h2 = calculate_default_transform(self.crs, to, w, h, left, bottom, right, top)
+            out = np.full((h2, w2), np.nan)
+            reproject(self.values, out, src_transform=self.transform, src_crs=self.crs, dst_transform=transform, dst_crs=to,
+                      src_nodata=np.nan, dst_nodata=np.nan, resampling=Resampling.nearest)
+            self.values, self.transform, self.crs = out, transform, to
+        h, w = self.values.shape
+        left, top = self.transform * (0, 0)
+        right, bottom = self.transform * (w, h)
+        return left, right, bottom, top
+
+
+# composing
+
+def _mix(share):
+    """Paper with a share of ink in it."""
+    paper, ink = (np.array(mpl.colors.to_rgb(c)) for c in (mpl.rcParams["axes.facecolor"], C._ink()))
+    return tuple(paper * (1 - share) + ink * share)
+
+
+def _compose(layers, frame, title, width, height):
+    rasters = {i: _Raster(la["data"]) for i, la in enumerate(layers) if _is_raster(la["data"])}
+    shapes = {i: _vector(la["data"]) for i, la in enumerate(layers) if i not in rasters}
+    fr = _Frame(rasters[0].corners if 0 in rasters else shapes[0], frame["crs"], frame["rotate"])
+    north, bar = _furniture(frame, fr)
+
+    fig, ax = C._figure(width, height, 0.7)
+    ax.set_label("june-map")
+    ax.set_axis_off()
+    ax.grid(False)
+    f = C.Figure(fig, ax, "map", title)
+    f.layers, f.frame = layers, frame
+    f.map = dict(fixed=height is not None, metre=fr.metre, tallest=1.15)
+
+    for k, g in enumerate(_listed(frame["base"])):
+        _draw_base(ax, fr.place(_vector(g, "base")), k)
+    drawn, specs, bounds = [], [], []
+    for i, la in enumerate(layers):
+        if i in rasters:
+            box = fr.place(rasters[i].corners)
+            drawn.append(_draw_raster(f, ax, rasters[i], fr, la, specs))
+        else:
+            box = fr.place(shapes[i])
+            drawn.append(_draw_shapes(f, ax, box, la, specs, i))
+        bounds.append(box.total_bounds)
+    edges = [fr.place(_vector(g, "outline")) for g in _listed(frame["outline"])]
+    for g in edges:
+        _lines(ax, _edges(g), color=C._ink(), lw=0.8, zorder=6)
+        bounds.append(g.total_bounds)
+
+    b = np.array(bounds)
+    x0, y0, x1, y1 = b[:, 0].min(), b[:, 1].min(), b[:, 2].max(), b[:, 3].max()
+    if frame["extent"] is not None:
+        x0, y0, x1, y1 = _extent(frame["extent"], shapes.get(0, None) if 0 in shapes else rasters[0].corners, fr)
+    pad = 0.015 * max(x1 - x0, y1 - y0) or 1.0
+    ax.set_xlim(x0 - pad, x1 + pad)
+    ax.set_ylim(y0 - pad, y1 + pad)
+    if title:
+        ax.set_title(title)
+
+    if frame["inset"] is not None:
+        specs.append(dict(style="inset", layer=_vector(frame["inset"], "inset"), frame=fr))
+    if bar:
+        specs.append(dict(style="scalebar", bar=bar))
+    if north:
+        specs.append(dict(style="north", north=north, rotate=fr.rotate))
+    if any(la["labels"] for la in layers):
+        specs.append(dict(style="placenames", layers=[(d, la["labels"]) for d, la in zip(drawn, layers) if la["labels"]]))
+    return C._finish(f, *specs)
+
+
+def _furniture(frame, fr):
+    north, bar = frame["north"], frame["scalebar"]
+    if north is None:
+        north = "tilted_dart" if fr.rotate else False
+    north = "arrow" if north is True else north
+    if north and str(north).lower().replace(" ", "_") not in NORTH:
+        raise C.JuneError(f"north='{north}': use {', '.join(repr(n) for n in NORTH)}, True or False")
+    bar = "alternating" if bar is True else bar
+    if bar and str(bar).lower() not in SCALEBARS:
+        raise C.JuneError(f"scalebar='{bar}': use {', '.join(repr(n) for n in SCALEBARS)}, True or False")
+    # one scale does not hold across a world map
+    return (str(north).lower().replace(" ", "_") if north else None), (str(bar).lower() if bar and not fr.world else None)
+
+
+def _extent(extent, first, fr):
+    from shapely.geometry import box
+    if isinstance(extent, (tuple, list, np.ndarray)) and len(extent) == 4 and all(isinstance(v, (int, float, np.number)) for v in extent):
+        g = _geopandas().GeoSeries([box(*extent).segmentize(max(1e-9, (extent[2] - extent[0]) / 20))], crs=first.crs)
+        return fr.place(_geopandas().GeoDataFrame(geometry=g)).total_bounds
+    return fr.place(_vector(extent, "extent")).total_bounds
+
+
+# drawing
+
+def _polygons(ax, geoms, colours, edge, lw, zorder, gid=None):
+    def path(g):
+        parts = [g] if g.geom_type == "Polygon" else list(g.geoms)
+        rings = [np.asarray(r.coords)[:, :2] for q in parts for r in (q.exterior, *q.interiors)]
+        return MplPath.make_compound_path(*[MplPath(r, closed=True) for r in rings])
+
+    made = PathCollection([path(g) for g in geoms], facecolors=colours, edgecolors=[edge], linewidths=lw, zorder=zorder)
+    made.set_gid(gid)
+    ax.add_collection(made)
+
+
+def _edges(g):
+    """The outer edge of a layer. Holes under a thousandth of its area are gaps between shapes, and are left out."""
+    if _kind(g) != "Polygon":
+        return list(g.geometry)
+    whole = g.geometry.union_all()
+    from shapely.geometry import Polygon as Shape
+    parts = [whole] if whole.geom_type == "Polygon" else list(whole.geoms)
+    return [ring for q in parts for ring in (q.exterior, *(h for h in q.interiors if Shape(h).area > whole.area / 1000))]
+
+
+def _lines(ax, geoms, zorder, gid=None, **kw):
+    segs, owner = [], []
+    for i, g in enumerate(geoms):
+        for part in (g.geoms if hasattr(g, "geoms") else [g]):
+            segs.append(np.asarray(part.coords)[:, :2])
+            owner.append(i)
+    for key in ("colors", "linewidths"):
+        if key in kw:
+            kw[key] = [kw[key][i] for i in owner]
+    made = LineCollection(segs, zorder=zorder, capstyle="round", joinstyle="round", **kw)
+    made.set_gid(gid)
+    ax.add_collection(made)
+
+
+def _draw_base(ax, g, k):
+    kind = _kind(g)
+    shade = _mix((0.07, 0.12, 0.17)[k % 3])
+    if kind == "Polygon":
+        _polygons(ax, g.geometry, [shade] * len(g), "none", 0, 0.5 + 0.01 * k, "juneplot-base")
+    elif kind == "LineString":
+        _lines(ax, g.geometry, 0.6 + 0.01 * k, "juneplot-base", color=_mix(0.22), lw=0.5)
+    else:
+        ax.scatter(g.geometry.x, g.geometry.y, s=4, color=_mix(0.3), lw=0, zorder=0.7).set_gid("juneplot-base")
+
+
+def _numbers(g, col, role):
+    C._col(g, col, role)
+    C._numeric(g, col, role)
+    return g[col].to_numpy(dtype=float)
+
+
+def _scale_of(f, la, values, title, specs, missing, cells=False):
+    """Classes and colours for a number column, and the spec of its legend."""
+    center, breaks = la["center"], la["breaks"]
+    v = values[np.isfinite(values)]
+    if not len(v):
+        raise C.JuneError("every value to colour by is missing")
+    allowed = C.CLASSED if center is None else C.CLASSED + C.DIVERGING
+    if cells:
+        allowed = tuple(a for a in allowed if a != "dotstrip")
+    style = C._legend_choice(la["legend"], "classbar", (*allowed, "circles", "lines") if la["size"] else allowed)
+    pid = C._ramp_id(la["palette"], "sequential" if center is None else "diverging")
+    pale = center is None  # the lightest class would vanish on the paper
+    cm, norm, edges = C._make_scale(v, style, pid, breaks, la["classes"], center, pale)
+    if C._panel and C._panel["scale"]:
+        cm, norm, edges = C._panel["scale"]
+    name = C._bar_title(la["legend_title"]) if la["legend_title"] is not None else title
+    f.scale = dict(column=la["colour"] or "raster", values=v, center=center, classes=la["classes"], title=name, palette=pid, pale=pale,
+                   missing=missing)
+    if style in C.CLASSED + C.DIVERGING:
+        specs.append(dict(style=style, classes=(cm, norm, name, la["format"] or C._edge_fmt(edges)), values=v, center=center,
+                          missing=missing))
+    return cm, norm, style
+
+
+def _painted(cm, norm, values):
+    """An RGBA colour for each value, grey where it is missing."""
+    out = np.tile((*_mix(0.13), 1.0), (len(values), 1))
+    ok = np.isfinite(values)
+    out[ok] = cm(norm(values[ok]))
+    return out
+
+
+def _draw_shapes(f, ax, g, la, specs, i):
+    kind = _kind(g)
+    col, size = la["colour"], la["size"]
+    circles = size is not None and kind == "Polygon"
+    if size is not None:
+        sz = _numbers(g, size, "size")
+        if (sz[np.isfinite(sz)] < 0).any():
+            raise C.JuneError(f"size='{size}' has negative values, which a size can't show")
+    alone = C._cat_colours([str(k) for k in range(i + 1)], None if col is not None else la["palette"])[str(i)]
+    style = None
+    if col is None:
+        style = C._legend_choice(la["legend"], "sizes" if size else None, ("circles", "lines") if size else ())
+        fill = [alone] * len(g)
+    elif isinstance(col, tuple):
+        fill = _two_colours(g, la, specs)
+        style = "sizes"
+    elif _by_number(g, col):
+        values = _numbers(g, col, "colour")
+        cm, norm, style = _scale_of(f, la, values, C._label(col, la["unit"]), specs, bool((~np.isfinite(values)).any()))
+        fill = [tuple(c) for c in _painted(cm, norm, values)]
+    else:
+        C._col(g, col, "colour")
+        present = g[col].notna()
+        cmap = C._cat_colours(C._levels(g[col], la["order"]), la["palette"])
+        fill = [cmap[v] if ok else _mix(0.13) for v, ok in zip(g[col], present)]
+        style = C._legend_choice(la["legend"], "keybox", ("inline", "keybox", "plate", "circles", "lines") if size else
+                                 ("inline", "keybox", "plate"))
+        symbol = "square" if kind == "Polygon" and not circles else "line" if kind == "LineString" else "dot"
+        f.key = dict(column=col, cmap=cmap, symbol=symbol)
+        if style in ("inline", "keybox", "plate"):
+            shown = {**cmap, **({} if present.all() else {NO_DATA: _mix(0.13)})}
+            specs.append(C._keyed(style, "keybox", shown, symbol, la["legend_title"], col))
+
+    paper = mpl.rcParams["axes.facecolor"]
+    z = 2 + 0.5 * i
+    where = g.geometry
+    radii = None
+    if kind == "Polygon" and not circles:
+        _polygons(ax, where, fill, paper, 0.3 if len(g) < 800 else 0.12, z)
+    elif kind == "LineString":
+        widths = np.full(len(g), 1.0)
+        if size is not None:
+            lo, hi = np.nanmin(sz), np.nanmax(sz)
+            wide = lambda q: 0.4 + 3.6 * (q - lo) / (hi - lo or 1)  # noqa: E731
+            widths = np.where(np.isfinite(sz), wide(sz), 0.2)
+            if style is not None:
+                keys = C._size_keys(lo, hi)
+                specs.append(dict(style="lines", sizes=([_plain(q) for q in keys], [wide(q) for q in keys]), title=_size_title(la)))
+        _lines(ax, where, z, colors=fill, linewidths=list(widths))
+    else:
+        if circles:
+            _polygons(ax, where, [_mix(0.07)] * len(g), paper, 0.4, z)
+            where = g.geometry.representative_point()
+        areas = np.full(len(g), 14.0)
+        if size is not None:
+            hi = np.nanmax(sz)
+            area = lambda q: 420 * q / (hi or 1)  # noqa: E731
+            areas = np.where(np.isfinite(sz), np.maximum(area(sz), 1.5), 0)
+            if style is not None:
+                keys = [q for q in C._size_keys(np.nanmin(sz), hi) if q > 0]
+                specs.append(dict(style="circles", sizes=([_plain(q) for q in keys], [math.sqrt(area(q)) / 2 for q in keys]),
+                                  title=_size_title(la)))
+        big_first = np.argsort(-areas, kind="stable")
+        ax.scatter(where.x.to_numpy()[big_first], where.y.to_numpy()[big_first], s=areas[big_first], color=[fill[j] for j in big_first],
+                   edgecolor=paper, lw=0.35, zorder=z + 0.2, alpha=0.88 if size is not None else 1)
+        radii = np.sqrt(areas) / 2
+    return dict(shapes=g, kind="Point" if circles else kind, where=where, fill=fill, radii=radii)
+
+
+def _by_number(g, col):
+    C._col(g, col, "colour")
+    import pandas as pd
+    return pd.api.types.is_numeric_dtype(g[col]) and not pd.api.types.is_bool_dtype(g[col])
+
+
+def _plain(q):
+    return f"{int(q):,}" if float(q).is_integer() else C._Numbers()(q)
+
+
+def _size_title(la):
+    given = la["legend_title"] if la["colour"] is None else None
+    return C._bar_title(given) if given is not None else la["size"]
+
+
+def _two_colours(g, la, specs):
+    """Colours for two number columns, each cut at its thirds."""
+    col = la["colour"]
+    if len(col) != 2:
+        raise C.JuneError("colour= takes one column, or a pair of number columns: colour=[\"income\", \"heat\"]")
+    if la["center"] is not None or la["breaks"] is not None:
+        raise C.JuneError("center= and breaks= are for one colour column; two columns are each cut into thirds")
+    x, y = (_numbers(g, c, "colour") for c in col)
+    grid = core.biv_grid(core._find(C._ramp_id(la["palette"], "bivariate"))[1]["corners"], 3)
+    cut = lambda v: np.digitize(v, np.nanquantile(v, [1 / 3, 2 / 3]))  # noqa: E731
+    i, j, ok = cut(x), cut(y), np.isfinite(x) & np.isfinite(y)
+    style = C._legend_choice(la["legend"], "bisquare", ("bisquare", "bidiamond"))
+    if style:
+        names = la["legend_title"] if la["legend_title"] is not None else col
+        if not isinstance(names, (list, tuple)) or len(names) != 2:
+            raise C.JuneError('legend_title= names both variables here: legend_title=["Income", "Heat"]')
+        specs.append(dict(style=style, grid=grid, names=list(names), missing=not ok.all()))
+    return [grid[b][a] if good else _mix(0.13) for a, b, good in zip(i, j, ok)]
+
+
+def _draw_raster(f, ax, raster, fr, la, specs):
+    for name in ("colour", "size", "labels", "order"):
+        if la[name] is not None:
+            raise C.JuneError(f"{name}= needs a column, which a raster doesn't have")
+    left, right, bottom, top = raster.place(fr)
+    v, seen = raster.values, np.isfinite(raster.values)
+    cm, norm, _ = _scale_of(f, la, v[seen], C._label("", la["unit"]), specs, False, cells=True)
+    rgba = np.zeros((*v.shape, 4))
+    rgba[seen] = cm(norm(v[seen]))
+    turn = mpl.transforms.Affine2D().rotate_deg_around(*fr.origin, fr.rotate) + ax.transData
+    ax.imshow(rgba, extent=(left, right, bottom, top), origin="upper", interpolation="nearest", transform=turn, zorder=1.5, aspect="auto")
+    return dict(kind="Raster")
+
+
+# the parts drawn once the layout is known
+
+def draw(f, sp):
+    """Draw one part of a map: a legend only maps have, the scale bar, the inset, the north arrow or the names."""
+    st = sp["style"]
+    if st == "lines":
+        lines_legend(f, *sp["sizes"], sp["title"])
+    elif st in ("bisquare", "bidiamond"):
+        two_way(f, sp["grid"], sp["names"], st == "bidiamond", sp["missing"])
+    elif st == "inset":
+        inset(f, sp["layer"], sp["frame"])
+    elif st == "scalebar":
+        scale_bar(f, sp["bar"])
+    elif st == "north":
+        north_arrow(f, sp["north"], sp["rotate"])
+    else:
+        place_names(f, sp["layers"])
+
+
+def fit(f):
+    """Give the map's axes the shape of its extent: a figure with a free height changes height, otherwise the
+    extent widens to fill the axes."""
+    fig, ax = f.fig, f.ax
+    p, (fw, fh) = ax.get_position(), fig.get_size_inches()
+    w, h = p.width * fw, p.height * fh
+    (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+    shape = (y1 - y0) / (x1 - x0)
+    if not f.map["fixed"]:
+        want = w * min(shape, f.map["tallest"])
+        f.map["tallest"] = math.inf  # legends may add height after the first time
+        if abs(want - h) > 0.005:
+            _reshape(f, want - h)
+        h = want
+    if shape > h / w:
+        more = ((y1 - y0) * w / h - (x1 - x0)) / 2
+        ax.set_xlim(x0 - more, x1 + more)
+    else:
+        more = ((x1 - x0) * h / w - (y1 - y0)) / 2
+        ax.set_ylim(y0 - more, y1 + more)
+
+
+def _reshape(f, taller, raised=0.0):
+    """Make the figure `taller` inches taller, and leave `raised` inches more under the map. What is under the map
+    stays where it is, what is beside it stays centred, and what is above moves up."""
+    fig, ax = f.fig, f.ax
+    fw, fh = fig.get_size_inches()
+    p = ax.get_position()
+    low, high, new = p.y0 * fh, p.y1 * fh, fh + taller
+    boxes = [(a, a.get_position()) for a in fig.axes if a is not ax]
+    fig.set_figheight(new)
+    if C._panel and not f.map["fixed"]:
+        C._panel["asked"] += taller
+    fig.subplots_adjust(left=p.x0, right=p.x1, bottom=(low + raised) / new, top=(high + taller) / new)
+    for a, q in boxes:
+        y0, h = q.y0 * fh, q.height * fh
+        middle = y0 + h / 2
+        y0 += taller if middle > high else (taller + raised) / 2 if middle > low else 0
+        a.set_position([q.x0, y0 / new, q.width, h / new])
+
+
+def _cax(fig, x, y, w, h):
+    """Legend axes at x, y in points from the figure's lower left."""
+    return C._pt_axes(fig, x / 72, y / 72, w, h)
+
+
+def lines_legend(f, values, widths, title):
+    """Line widths with a value beside each, in an empty corner."""
+    fs, tfs = mpl.rcParams["legend.fontsize"], mpl.rcParams["legend.title_fontsize"]
+    step = fs * 1.6
+    head = tfs * 1.5 if title else 0
+    w = max(32 + max(C._text_in(v, fs) for v in values) * 72, C._text_in(title or "", tfs) * 72)
+    cax = _corner_axes(f, w, step * len(values) + head)
+    for i, (v, lw) in enumerate(zip(values, widths)):
+        y = step * (i + 0.5)
+        cax.plot([0, 24], [y, y], color=C._ink(), lw=lw, solid_capstyle="butt")
+        C._key_text(cax, 32, y, v, va="center_baseline", color=C._ink())
+    if title:
+        C._key_text(cax, 0, step * len(values) + 0.3 * tfs, title, color=C._ink(), fontsize=tfs)
+
+
+def _corner_axes(f, w, h):
+    fig, ax = f.fig, f.ax
+    spot = C._room_for(ax, w * fig.dpi / 72, h * fig.dpi / 72)
+    if spot is None:
+        spot = (0.02, 0.02)
+    x, y = fig.transFigure.inverted().transform(ax.transAxes.transform(spot))
+    return _cax(fig, x * fig.get_figwidth() * 72, y * fig.get_figheight() * 72, w, h)
+
+
+def two_way(f, grid, names, diamond, missing):
+    """The 3 x 3 key of two variables, upright or on its corner."""
+    fs = mpl.rcParams["legend.fontsize"]
+    ink, cell = C._ink(), 15
+    side = 3 * cell
+    texts = [C._text_in(n, fs) * 72 for n in names]
+    if diamond:
+        half = side / math.sqrt(2)
+        w, foot = max(2 * half, texts[0] + texts[1] + 26), fs * 1.7
+        h = 2 * half + foot
+    else:
+        w, foot = max(side + fs * 1.6, texts[0] + 12 + fs * 1.6), fs * 1.6
+        h = max(side, texts[1] + 12) + foot
+    extra = fs * 1.7 if missing else 0
+    cax = _corner_axes(f, w, h + extra)
+    cax.set_ylim(-extra, h)
+    if diamond:
+        turn = mpl.transforms.Affine2D().rotate_deg(45).translate(w / 2, foot) + cax.transData
+    else:
+        turn = mpl.transforms.Affine2D().translate(fs * 1.6, foot) + cax.transData
+    for r in range(3):
+        for c in range(3):
+            cax.add_patch(Rectangle((c * cell, r * cell), cell, cell, facecolor=grid[r][c], lw=0, transform=turn))
+    arrow = dict(arrowstyle="->,head_width=0.14,head_length=0.24", color=ink, lw=0.6, shrinkA=0, shrinkB=0)
+    if diamond:
+        # the first variable grows to the right, the second to the left
+        C._key_text(cax, w, 0.25 * fs, names[0], ha="right", color=ink)
+        C._key_text(cax, 0, 0.25 * fs, names[1], color=ink)
+        for sign in (1, -1):
+            cax.annotate("", (w / 2 + sign * (half - 4), foot + half - 9), (w / 2 + sign * 8, foot + 0.5), arrowprops=arrow)
+    else:
+        x0 = fs * 1.6
+        C._key_text(cax, x0, 0.25 * fs, names[0], color=ink)
+        C._key_text(cax, 0.8 * fs, foot, names[1], color=ink, rotation=90, va="bottom", ha="center")
+        cax.annotate("", (x0 + texts[0] + 12, 0.55 * fs), (x0 + texts[0] + 3, 0.55 * fs), arrowprops=arrow)
+        cax.annotate("", (0.55 * fs, foot + texts[1] + 12), (0.55 * fs, foot + texts[1] + 3), arrowprops=arrow)
+    if missing:
+        cax.add_patch(Rectangle((0, -extra), 0.9 * fs, 0.9 * fs, color=_mix(0.13), lw=0))
+        C._key_text(cax, 1.5 * fs, -extra + 0.1 * fs, NO_DATA, color=ink)
+
+
+def inset(f, layer, fr):
+    """A small map of a larger area, with the main map's extent marked."""
+    from shapely.geometry import Polygon as Shape
+    gpd = _geopandas()
+    fig, ax = f.fig, f.ax
+    own = _Frame(layer, None, 0)
+    g = own.place(layer)
+    x0, y0, x1, y1 = g.total_bounds
+    w = 0.2 * ax.bbox.width * 72 / fig.dpi
+    h = min(w * (y1 - y0) / (x1 - x0), 1.2 * w)
+    w = h * (x1 - x0) / (y1 - y0)
+    cax = _corner_axes(f, w, h)
+    cax.set_xlim(x0, x1)
+    cax.set_ylim(y0, y1)
+    if _kind(g) == "Polygon":
+        _polygons(cax, g.geometry, [_mix(0.16)] * len(g), mpl.rcParams["axes.facecolor"], 0.25, 1)
+    else:
+        _lines(cax, g.geometry, 1, color=_mix(0.4), lw=0.5)
+    (a, b), (c, d) = ax.get_xlim(), ax.get_ylim()
+    shown = gpd.GeoSeries([Shape([(a, c), (b, c), (b, d), (a, d)]).segmentize((b - a) / 10)], crs=fr.crs)
+    if fr.rotate:
+        shown = shown.rotate(-fr.rotate, origin=fr.origin)
+    p, q, r, s = shown.to_crs(own.crs).total_bounds
+    least = 4 * (x1 - x0) / w
+    if r - p < least:
+        cax.plot((p + r) / 2, (q + s) / 2, "s", ms=4.5, color=core.colors("convocation")[1], mew=0, zorder=3)
+    else:
+        cax.add_patch(Rectangle((p, q), r - p, s - q, fill=False, edgecolor=core.colors("convocation")[1], lw=1, zorder=3))
+
+
+def scale_bar(f, style):
+    """The scale bar just under the map at the left. A legend under the map moves to the right end of the same
+    band when both fit."""
+    fig, ax = f.fig, f.ax
+    fs = mpl.rcParams["legend.fontsize"]
+    fw, fh = fig.get_size_inches() * 72
+    p = ax.get_position()
+    wide = p.width * fw
+    metres = (ax.get_xlim()[1] - ax.get_xlim()[0]) * f.map["metre"]
+    length, label = _round_length(0.26 * metres)
+    long = wide * length / metres
+    left = 0.6 * fs
+    need = left + long + C._text_in(label, fs) * 36 + 4
+    tall = (3.1 if style == "double" else 1.9) * fs + 4
+    under = [a for a in fig.axes if a is not ax and a.get_label() == "juneplot-legend" and a.get_position().y1 <= p.y0]
+    x0 = x1 = 0
+    if under:
+        fig.canvas.draw()
+        drawn = [a.get_tightbbox() for a in under]
+        x0, x1 = min(b.x0 for b in drawn) / fig.bbox.width, max(b.x1 for b in drawn) / fig.bbox.width
+    room = p.y0 * fh
+    if under and need + 24 + (x1 - x0) * fw <= wide:
+        for a in under:
+            q = a.get_position()
+            a.set_position([q.x0 + p.x1 - x1, q.y0, q.width, q.height])
+        more = max(0, tall + 8 - room) / 72
+    else:
+        more = (tall + 4) / 72
+    if more:
+        _reshape(f, 0 if f.map["fixed"] else more, more)
+        fit(f)
+    fh, p = fig.get_figheight() * 72, ax.get_position()
+    cax = _cax(fig, p.x0 * fw, p.y0 * fh - tall - 3, need, tall)
+    metres = (ax.get_xlim()[1] - ax.get_xlim()[0]) * f.map["metre"]
+    _scale(cax, style, left, wide * length / metres, length, label, fs)
+
+
+def north_arrow(f, style, rotate):
+    """The north arrow in an empty corner, in a box 24 pt wide, turned with the map."""
+    h = 40 + mpl.rcParams["legend.fontsize"]
+    core.north_arrow(_corner_axes(f, 24, h), xy=(0.5, 17 / h), size=30 / h, style=style, rotation=-rotate)
+
+
+def _round_length(metres):
+    """The largest 1, 2 or 5 times a power of ten that fits, and its label."""
+    power = 10.0 ** math.floor(math.log10(metres))
+    length = next(k * power for k in (5, 2, 1) if k * power <= metres * (1 + 1e-9))
+    return length, f"{length / 1000:,g} km" if length >= 1000 else f"{length:g} m"
+
+
+def _scale(cax, style, x, long, length, label, fs):
+    ink, y = C._ink(), 2 if style != "double" else 1.45 * fs
+    if style == "alternating":
+        for i in range(4):
+            cax.add_patch(Rectangle((x + i * long / 4, y), long / 4, 3.4, facecolor=ink if i % 2 == 0 else mpl.rcParams["axes.facecolor"],
+                                    edgecolor=ink, lw=0.5))
+    else:
+        cax.plot([x, x + long], [y, y], color=ink, lw=0.8, solid_capstyle="butt")
+        for k in (0, 0.5, 1):
+            cax.plot([x + k * long] * 2, [y, y + (4 if k != 0.5 else 2.6)], color=ink, lw=0.6)
+    C._key_text(cax, x, y + 6, "0", ha="center", color=ink)
+    C._key_text(cax, x + long, y + 6, label, ha="center", color=ink)
+    if style == "double":
+        mile = 1609.344
+        miles, _ = _round_length(length / mile * 1000)
+        far = miles / 1000 * mile * long / length
+        for k in (0, 0.5, 1):
+            cax.plot([x + k * far] * 2, [y, y - (4 if k != 0.5 else 2.6)], color=ink, lw=0.6)
+        C._key_text(cax, x, y - 5 - 0.75 * fs, "0", ha="center", color=ink)
+        C._key_text(cax, x + far, y - 5 - 0.75 * fs, f"{miles / 1000:,g} mi", ha="center", color=ink)
+
+
+def no_data_key(cax, style):
+    """A grey key beside a legend of number colours, for shapes with no value."""
+    fs = mpl.rcParams["legend.fontsize"]
+    fig = cax.figure
+    fw, fh = fig.get_size_inches() * 72
+    p = cax.get_position()
+    w = 1.5 * fs + C._text_in(NO_DATA, fs) * 72 + 1
+    if style in ("ladder", "ledger", "sigma"):
+        fig.canvas.draw()
+        x, y = p.x0 * fw, cax.get_tightbbox().y0 * 72 / fig.dpi - 1.1 * fs - 6
+    else:
+        x, y = p.x1 * fw + 1.6 * fs, p.y0 * fh + (0 if style == "classbar" else 1.3 * fs)
+    key = _cax(fig, x, y, w, 1.1 * fs)
+    key.add_patch(Rectangle((0, 0), 0.95 * fs, 0.95 * fs, color=_mix(0.13), lw=0))
+    C._key_text(key, 1.5 * fs, 0.12 * fs, NO_DATA, color=C._ink())
+    return key
+
+
+def place_names(f, layers):
+    """Names inside their polygons, or beside their points, largest first. A name with no room is left out."""
+    fig, ax = f.fig, f.ax
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    fs = mpl.rcParams["legend.fontsize"]
+    px = fig.dpi / 72
+    box, gap = ax.bbox, 4 * px
+    taken = [b.get_points().ravel() for name, b, kind in core._elements(fig, r) if b.overlaps(box) and kind == "box"]
+    clear = lambda q: not any(q[0] - gap < t[2] and t[0] - gap < q[2] and q[1] - gap < t[3] and t[1] - gap < q[3]  # noqa: E731
+                              for t in taken)
+    texts = []
+    for d, col in layers:
+        g = d["shapes"]
+        C._col(g, col, "labels")
+        names = [str(v) if v == v and v is not None else "" for v in g[col]]
+        points = d["kind"] == "Point"
+        at = d["where"] if points else g.geometry.apply(_middle) if d["kind"] == "Polygon" else g.geometry.representative_point()
+        spots = ax.transData.transform(np.column_stack([at.x, at.y]))
+        per = box.width / (ax.get_xlim()[1] - ax.get_xlim()[0])
+        rank = np.argsort(-(d["radii"] if points else g.geometry.length.to_numpy()), kind="stable")
+        if points:
+            taken += [(x - q * px, y - q * px, x + q * px, y + q * px) for (x, y), q in zip(spots, d["radii"])]
+        for i in rank:
+            if not names[i]:
+                continue
+            (x, y), w, h = spots[i], C._text_in(names[i], fs) * fig.dpi, fs * px
+            if points:
+                off = (d["radii"][i] + 4.5) * px
+                tries = [(x + off, y - h / 2), (x - off - w, y - h / 2), (x - w / 2, y + off), (x - w / 2, y - off - h)]
+                colour = C._ink()
+            elif d["kind"] == "Polygon" and _holds(g.geometry.iloc[i], at.iloc[i], w / per, h / per):
+                tries, colour = [(x - w / 2, y - h / 2)], _readable(d["fill"][i])
+            elif d["kind"] == "LineString":
+                tries, colour = [(x - w / 2, y + 3 * px)], C._ink()
+            else:
+                continue
+            for x0, y0 in tries:
+                q = (x0, y0, x0 + w, y0 + h)
+                if q[0] > box.x0 and q[2] < box.x1 and q[1] > box.y0 and q[3] < box.y1 and clear(q):
+                    ax.text(*ax.transData.inverted().transform((x0, y0 + 0.18 * h)), names[i], ha="left", va="baseline", fontsize=fs, color=colour, zorder=9)
+                    taken.append(q)
+                    texts.append(names[i][:30])
+                    break
+    f.allow_on_data = tuple(f.allow_on_data) + tuple(sorted(set(texts), key=len, reverse=True))
+
+
+def _middle(shape):
+    """The point of a polygon furthest from its edges, where a name has the most room."""
+    from shapely.ops import polylabel
+    big = shape if shape.geom_type == "Polygon" else max(shape.geoms, key=lambda q: q.area)
+    x0, y0, x1, y1 = big.bounds
+    try:
+        return polylabel(big, max(x1 - x0, y1 - y0) / 60)
+    except Exception:  # shapely refuses some invalid rings
+        return big.representative_point()
+
+
+def _holds(shape, at, w, h):
+    """Whether a w x h text at a point stays inside the polygon."""
+    from shapely.geometry import box
+    text = box(at.x - w / 2, at.y - h / 2, at.x + w / 2, at.y + h / 2)
+    return shape.buffer(0).intersection(text).area > 0.985 * text.area
+
+
+def _readable(colour):
+    r, g, b = mpl.colors.to_rgb(colour)
+    return core.INK if 0.299 * r + 0.587 * g + 0.114 * b > 0.55 else "#ffffff"

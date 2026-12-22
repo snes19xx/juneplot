@@ -45,6 +45,8 @@ CHARTS = {
     "dumbbell": "compare two values per category (before and after)",
     "heatmap": "show a number across two categories",
     "raincloud": "show the shape, spread and every value per category",
+    "map": "draw polygons, points, lines or a raster (needs geopandas)",
+    "overlay": "draw maps on top of each other: june.overlay(a, b)",
     "multipanel": "put several charts in one figure: june.multipanel(a, b) or june.multipanel([a, b], [c])",
 }
 ERRORS = {
@@ -84,7 +86,10 @@ LEGENDS = {
     "ledger": ("a table beside the chart: key, range and count", "heatmap, number colours"),
     "polarity": ("diverging classes with a heavy centre tick, 'lower' and 'higher'", "heatmap with center="),
     "sigma": ("diverging steps beside the chart, in standard deviations from the centre", "heatmap with center="),
-    "circles": ("nested circles with values on leaders", "default for scatter with size="),
+    "circles": ("nested circles with values on leaders", "default for scatter and map with size="),
+    "lines": ("line widths with a value beside each", "default for a map of lines with size="),
+    "bisquare": ("3 x 3 square of two variables", "default for a map with two colour columns"),
+    "bidiamond": ("the same square on its corner", "map with two colour columns"),
     "None": ("no legend", "any chart"),
 }
 
@@ -205,6 +210,7 @@ class Figure:
         self.allow_on_data = ()
         self.shown = False
         self.call = self.key = self.scale = None  # what june.multipanel needs to redraw and share legends
+        self.map = None  # set by june.map
         self.extra = []
         self.turned = set()  # x labels a narrow panel set at 45 degrees
         # a later june.use in the same cell must not restyle this chart
@@ -655,11 +661,15 @@ STYLES = {
     "polarity": "polarity bar: diverging classes with a heavy centre tick, under the chart",
     "sigma": "sigma ladder: diverging steps in standard deviations, beside the chart",
     "circles": "nested circles: proportional symbols on one baseline, values on hairline leaders",
+    "lines": "graduated lines: line widths with a value beside each",
+    "bisquare": "bivariate square: 3 x 3 classes of two variables",
+    "bidiamond": "bivariate diamond: the bivariate square on its corner",
 }
 _ALIASES = {"inlinekey": "inline", "directlabels": "direct", "box": "keybox", "classes": "classbar",
             "nestedcircles": "circles", "colorbar": "colourbar", "hairlinecolourbar": "colourbar",
             "hairlinecolorbar": "colourbar", "histogramlegend": "histogram", "polaritybar": "polarity",
-            "sigmaladder": "sigma"}
+            "sigmaladder": "sigma", "graduatedlines": "lines", "bivariatesquare": "bisquare", "square": "bisquare",
+            "bivariatediamond": "bidiamond", "diamond": "bidiamond"}
 SMOOTH = ("colourbar", "ruler")
 CLASSED = ("classbar", "ladder", *SMOOTH, "histogram", "dotstrip", "wedge", "ledger")
 DIVERGING = ("polarity", "sigma")
@@ -673,8 +683,8 @@ def _legend_choice(legend, default, allowed):
     k = "".join(ch for ch in str(legend).lower() if ch.isalnum())
     k = _ALIASES.get(k, k)
     if k in DIVERGING and "classbar" in allowed and k not in allowed:
-        raise JuneError(f"legend='{legend}' needs values around a centre: use june.heatmap with center=, "
-                        "for example center=0")
+        raise JuneError(f"legend='{legend}' needs values around a centre, set with center= on june.heatmap or "
+                        "june.map, for example center=0")
     if k not in allowed:
         raise JuneError(f"legend='{legend}' doesn't fit this chart; use one of: "
                         f"{', '.join(repr(a) for a in allowed)}, or None")
@@ -794,6 +804,7 @@ def _inside(fig, ax, handles, labels, title, style, symbol, align="center"):
     if spot:
         leg = ax.legend(handles, labels, title=title, loc="lower left", bbox_to_anchor=(spot[0], spot[1], w, h),
                         bbox_transform=ax.transAxes, borderaxespad=0, **kw)
+        leg.june_box = (spot[0], spot[1], w, h)
     else:
         left, right, bottom = fig.subplotpars.left, fig.subplotpars.right, fig.subplotpars.bottom
         pad = 4 / 72 / fig.get_figheight()
@@ -885,6 +896,13 @@ def _room_for(ax, w_px, h_px):
         if spot:
             spine.set_bounds(*ends)
             _cut_grid(ax, axis_name, *ends)
+            leg = ax.get_legend()
+            if side == "top" and hasattr(leg, "june_box"):
+                # keep a legend placed earlier where it was
+                x, y, w, h = leg.june_box
+                r = 1 - band * fig.dpi / ax.bbox.height
+                leg.june_box = (x, y * r, w, h * r)
+                leg.set_bbox_to_anchor(leg.june_box, ax.transAxes)
             return spot
         _restore(fig, ax, set_, axis, saved)
     return None
@@ -958,7 +976,15 @@ def _class_bar(fig, ax, cm, norm, title, fmt):
     y0 = 0.06 + labels + 0.04
     fig.subplots_adjust(bottom=bottom + (y0 + 0.11 + head + 0.12) / fh)
     rect = [left, y0 / fh, min(0.45, right - left), 0.11 / fh]
-    return core.class_bar(fig, rect, cm, norm, title or "", fmt=fmt)
+    cax = core.class_bar(fig, rect, cm, norm, title or "", fmt=fmt)
+    texts = [t.get_text() for t in cax.get_xticklabels()]
+    if texts:
+        # in a narrow bar, keep every second or third label
+        each = 72 * rect[2] * fig.get_figwidth() / (len(texts) + 1)
+        wide = 72 * max(_text_in(t, mpl.rcParams["legend.fontsize"]) for t in texts) + 3
+        every = math.ceil(wide / each - 1e-9)
+        cax.set_xticks(cax.get_xticks(), [t if i % every == 0 else "" for i, t in enumerate(texts)])
+    return cax
 
 
 def _ladder(fig, ax, cm, norm, title, fmt):
@@ -1315,9 +1341,13 @@ def _finish(f, *specs):
     if _panel:
         specs = _as_panel(f, specs)
     _layout(fig)
-    if _panel and _fit_x_labels(f):
+    if f.map:
+        from . import maps
+        maps.fit(f)
+    elif _panel and _fit_x_labels(f):
         _layout(fig)
-    order = ("barlabels", "direct", "inline", *CLASSED, *DIVERGING, "keybox", "plate", "circles", "stats")
+    order = ("barlabels", "direct", "inline", *CLASSED, *DIVERGING, "scalebar", "keybox", "plate", "circles", "lines", "bisquare",
+             "bidiamond", "inset", "north", "placenames", "stats")
     plates = []
     for sp in sorted(specs, key=lambda d: order.index(d["style"])):
         st = sp["style"]
@@ -1331,10 +1361,13 @@ def _finish(f, *specs):
             h, lab = _handles(sp["cmap"], sp["symbol"], st)
             h, lab = h + [e[0] for e in sp.get("extra", ())], lab + [e[1] for e in sp.get("extra", ())]
             _inline(fig, ax, h, lab, sp.get("title"), sp["symbol"], sp.get("align", "center"))
-        elif st in ("classbar", "ladder"):
-            (_class_bar if st == "classbar" else _ladder)(fig, ax, *sp["classes"])
         elif st in CLASSED + DIVERGING:
-            _value_legend(fig, st, *sp["classes"], sp["values"], sp.get("center"))
+            if st in ("classbar", "ladder"):
+                cax = (_class_bar if st == "classbar" else _ladder)(fig, ax, *sp["classes"])
+            else:
+                cax = _value_legend(fig, st, *sp["classes"], sp["values"], sp.get("center"))
+            if sp.get("missing"):
+                maps.no_data_key(cax, st)
         elif st in ("keybox", "plate"):
             h, lab = _handles(sp["cmap"], sp["symbol"], st)
             h, lab = h + [e[0] for e in sp.get("extra", ())], lab + [e[1] for e in sp.get("extra", ())]
@@ -1345,6 +1378,10 @@ def _finish(f, *specs):
             _circles(fig, ax, *sp["sizes"], sp.get("title"))
         elif st == "stats":
             _stats_box(fig, ax, sp["lines"])
+        elif f.map:
+            maps.draw(f, sp)
+        if f.map:
+            maps.fit(f)
     for leg in plates:
         _plate_inner(fig, ax, leg)
     if _panel or _in_notebook():
@@ -1856,20 +1893,13 @@ def scatter(data, x, y, colour=None, color=None, group=None, size=None, fit=None
     bar_args, cmap = None, None
     if grp and numeric_colour:
         num_style = _legend_choice(legend, "classbar", (*CLASSED, "circles"))
-        edges = breaks or _auto_breaks(d[grp].to_numpy(dtype=float), 6)
-        k = len(edges) - 1
-        # start one class darker so the lightest points still show on paper
-        if num_style in SMOOTH:
-            _no_breaks(breaks, num_style)
-            cm, norm = _smooth(_ramp_id(palette, "sequential"), d[grp].min(), d[grp].max(), 1 / (k + 1))
-        else:
-            cm = mpl.colors.ListedColormap(core.colors(_ramp_id(palette, "sequential"), k + 1)[1:])
-            norm = mpl.colors.BoundaryNorm(edges, k, clip=True)
+        numbers = d[grp].to_numpy(dtype=float)
+        cm, norm, edges = _make_scale(numbers[np.isfinite(numbers)], num_style, _ramp_id(palette, "sequential"), breaks, 6, pale=True)
         if _panel and _panel["scale"]:
             cm, norm, edges = _panel["scale"]
         ax.scatter(d[x], yv, c=d[grp], cmap=cm, norm=norm, s=sizes, lw=0, zorder=3)
         bar_args = (cm, norm, _bar_title(legend_title) if legend_title is not None else grp, _edge_fmt(edges))
-        f.scale = dict(column=grp, values=d[grp].to_numpy(dtype=float), center=None, classes=6, title=bar_args[2],
+        f.scale = dict(column=grp, values=numbers, center=None, classes=6, title=bar_args[2], pale=True,
                        palette=_ramp_id(palette, "sequential"))
     elif grp:
         levels = _levels(d[grp], order)
@@ -2085,6 +2115,75 @@ def _auto_breaks(v, classes, center=None):
         if 5 <= len(edges) - 1 <= 9:
             break
     return edges
+
+
+def _jenks(v, classes):
+    """Fisher-Jenks natural breaks: the class edges with the least variance inside classes."""
+    x = np.sort(v)
+    if len(x) > 1000:
+        x = x[np.round(np.linspace(0, len(x) - 1, 1000)).astype(int)]
+    n, k = len(x), min(classes, len(np.unique(x)))
+    s, q = np.concatenate([[0], np.cumsum(x)]), np.concatenate([[0], np.cumsum(x ** 2)])
+    cost = lambda i, j: q[j] - q[i] - (s[j] - s[i]) ** 2 / (j - i)  # noqa: E731
+    best, cut = np.full((k + 1, n + 1), np.inf), np.zeros((k + 1, n + 1), int)
+    best[0, 0] = 0
+    for c in range(1, k + 1):
+        for j in range(c, n + 1):
+            i = np.arange(c - 1, j)
+            total = best[c - 1, i] + cost(i, j)
+            cut[c, j] = i[total.argmin()]
+            best[c, j] = total.min()
+    edges, j = [x[-1]], n
+    for c in range(k, 0, -1):
+        j = cut[c, j]
+        edges.append(x[j] if j else x[0])
+    return edges[::-1]
+
+
+def _tidy_edges(edges):
+    """Edges rounded to 1 or 5 times a power of ten, moving none by more than a tenth of the narrowest class.
+    The outer two round outwards."""
+    e = np.unique(np.asarray(edges, dtype=float))
+    if len(e) < 2:
+        return [float(e[0]), float(e[0]) + 1]
+    most = np.diff(e).min() / 5
+    unit = 10.0 ** math.floor(math.log10(most) + 1e-9)
+    unit *= 5 if 5 * unit <= most * (1 + 1e-9) else 1
+    out = [math.floor(e[0] / unit + 1e-9), *(math.floor(v / unit + 0.5) for v in e[1:-1]), math.ceil(e[-1] / unit - 1e-9)]
+    return [float(f"{v * unit:.12g}") for v in dict.fromkeys(out)]
+
+
+def _class_edges(v, breaks, classes, center=None, style=None):
+    """Class edges for number colours: breaks= as a list or a method, or round ones."""
+    if isinstance(breaks, str):
+        how = breaks.strip().lower().rstrip("s")
+        if how not in ("quantile", "jenk", "round"):
+            raise JuneError(f"breaks='{breaks}': use 'quantiles', 'jenks', 'round' or a list of class edges")
+        if how == "quantile":
+            return _tidy_edges(np.quantile(v, np.linspace(0, 1, classes + 1)))
+        if how == "jenk":
+            return _tidy_edges(_jenks(v, classes))
+        breaks = None
+    if breaks is not None:
+        return builtins.list(breaks)
+    return _sigma_breaks(v, center) if style == "sigma" else _auto_breaks(v, classes, center)
+
+
+def _make_scale(v, style, pid, breaks, classes, center=None, pale=False):
+    """Colormap, norm and class edges for a number column. pale=True leaves out the lightest colour of a
+    sequential palette, which hardly shows on the paper."""
+    edges = _class_edges(v, breaks, classes, center, style)
+    n = len(edges) - 1
+    if style in SMOOTH:
+        _no_breaks(breaks, style)
+        lo, hi = v.min(), v.max()
+        if center is not None:
+            far = max(abs(lo - center), abs(hi - center))
+            lo, hi = center - far, center + far
+        return *_smooth(pid, lo, hi, 1 / (n + 1) if pale else 0), edges
+    if pale:
+        return (mpl.colors.ListedColormap(core.colors(pid, n + 1)[1:]), mpl.colors.BoundaryNorm(edges, n, clip=True), edges)
+    return *core.classed(pid, edges), edges
 
 
 def _sigma_breaks(vals, center):
@@ -2409,20 +2508,8 @@ def heatmap(data, x, y, value, breaks=None, classes=7, palette=None, center=None
     vals = grid.to_numpy(dtype=float)
     kind_pal = "diverging" if center is not None else "sequential"
     style = _legend_choice(legend, "classbar", CLASSED if center is None else CLASSED + DIVERGING)
-    if style == "sigma" and not breaks:
-        edges = _sigma_breaks(vals, center)
-    else:
-        edges = breaks or _auto_breaks(vals.ravel(), classes, center)
     pid = _ramp_id(palette, kind_pal)
-    if style in SMOOTH:
-        _no_breaks(breaks, style)
-        lo, hi = np.nanmin(vals), np.nanmax(vals)
-        if center is not None:
-            far = max(abs(lo - center), abs(hi - center))
-            lo, hi = center - far, center + far
-        cm, norm = _smooth(pid, lo, hi)
-    else:
-        cm, norm = core.classed(pid, edges)
+    cm, norm, edges = _make_scale(vals[np.isfinite(vals)], style, pid, breaks, classes, center)
     if _panel and _panel["scale"]:
         cm, norm, edges = _panel["scale"]
 

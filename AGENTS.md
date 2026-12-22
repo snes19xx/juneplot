@@ -36,7 +36,7 @@ or `npm install juneplot d3`. The documentation is `docs/index.html`.
 - Two categories: a darker and a lighter shade of one hue when they are two versions of the same thing. Two
   different hues when comparing two different things one to one.
 - Maps: classed colour with 5 to 9 classes, a flat rectangular legend, and no arrow-ended colour bars. Thin
-  paper-coloured county edges. For Toronto, rotate the map 17 degrees, put the north arrow at the top right, the
+  paper-coloured county edges. For Toronto, rotate the map -18 degrees (`rotate=-18`), put the north arrow at the top right, the
   scale bar at the bottom left just below the map, and the legend at the lower right over the lake.
 - Charts: axis lines on the left and bottom with no tick marks. Major and minor grid lines in both directions,
   behind the marks, with the vertical lines fainter when they carry no value. Bars start at zero and stay

@@ -280,7 +280,7 @@ def scalebar(ax, length, label, xy="auto", style="alternating", segments=4, colo
 
 def north_arrow(ax, xy="auto", size=0.07, style="arrow", rotation=0.0, color=None):
     """North arrow at axes fraction xy ('auto' finds an empty corner, upper right first), sized as a
-    fraction of axes height; style is 'arrow', 'half_dart', 'tilted_dart', 'paper_plane' or 'star'."""
+    fraction of axes height; style is 'arrow', 'half_dart', 'tilted_dart', 'paper_plane', 'star' or 'meridian'."""
     aspect = ax.bbox.height / ax.bbox.width
     if xy == "auto":
         w, h = 0.8 * size * aspect + 0.02, 1.65 * size
@@ -322,12 +322,16 @@ def north_arrow(ax, xy="auto", size=0.07, style="arrow", rotation=0.0, color=Non
                      (r1 if i % 2 == 0 else r2) * math.cos(rot + i * math.pi / 4)) for i in range(8)]
         poly(star(0.34, 0.07, math.pi / 4), "none", lw=0.4)
         poly(star(0.5, 0.09, 0), ink, lw=0.4)
+    elif style == "meridian":
+        _furn(ax.plot(*zip(*P([(0, -0.5), (0, 0.5)])), transform=tr, color=ink, lw=0.5, zorder=21)[0])
+        t = np.linspace(0, 2 * np.pi, 40)
+        poly(np.column_stack([0.08 * np.cos(t), 0.08 * np.sin(t)]), bg, lw=0.6)
     else:
         raise ValueError(style)
     # the N sits straight above the tip, whatever the rotation
     nx, ny = P([(0, 0.5)])[0]
-    font = ITAL if style == "tilted_dart" else {}
-    _furn(ax.text(nx, ny + 0.12 * size, "N", transform=tr, ha="center", va="bottom",
+    font = ITAL if style in ("tilted_dart", "meridian") else {}
+    _furn(ax.text(nx, ny + 0.12 * size, "n" if style == "meridian" else "N", transform=tr, ha="center", va="bottom",
                   fontsize=mpl.rcParams["font.size"] + 1, color=ink, zorder=21, **font))
 
 

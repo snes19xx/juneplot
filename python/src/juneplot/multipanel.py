@@ -14,6 +14,7 @@ from matplotlib.transforms import Bbox
 
 from . import charts as C
 from . import core
+from .maps import no_data_key
 
 KEYS = ("inline", "keybox", "plate")
 PAD, GAP = 0.06, 0.2  # inches: outer edge, between panels
@@ -22,10 +23,11 @@ PAD, GAP = 0.06, 0.2  # inches: outer edge, between panels
 class _Strip:
     """A title, axis title or legend drawn by itself, cropped to its ink; w and h in inches."""
 
-    def __init__(self, fig, artist, name):
+    def __init__(self, fig, *parts):
+        artist, name, *more = parts
         fig.canvas.draw()
         r = fig.canvas.get_renderer()
-        box = artist.get_tightbbox(r) if hasattr(artist, "get_tightbbox") else artist.get_window_extent(r)
+        box = Bbox.union([a.get_tightbbox(r) if hasattr(a, "get_tightbbox") else a.get_window_extent(r) for a in (artist, *more)])
         self.fig, self.name = fig, name
         self.box = Bbox(box.get_points() / fig.dpi).padded(0.02)
         self.w, self.h = self.box.width, self.box.height
@@ -306,26 +308,11 @@ def _one_scale(fs, kind, legend_title):
     v = v[np.isfinite(v)]
     s = fs[0].scale
     breaks = next((f.call[1].get("breaks") for f in fs if f.call[1].get("breaks")), None)
-    if kind == "sigma" and not breaks:
-        edges = C._sigma_breaks(v, center)
-    else:
-        edges = breaks or C._auto_breaks(v, max(f.scale["classes"] for f in fs), center)
-    n = len(edges) - 1
-    dots = center is None and any(f.kind == "scatter" for f in fs)  # palest class vanishes on paper
-    if kind in C.SMOOTH:
-        C._no_breaks(breaks, kind)
-        lo, hi = v.min(), v.max()
-        if center is not None:
-            far = max(abs(lo - center), abs(hi - center))
-            lo, hi = center - far, center + far
-        cm, norm = C._smooth(s["palette"], lo, hi, 1 / (n + 1) if dots else 0)
-    elif dots:
-        cm = mpl.colors.ListedColormap(core.colors(s["palette"], n + 1)[1:])
-        norm = mpl.colors.BoundaryNorm(edges, n, clip=True)
-    else:
-        cm, norm = core.classed(s["palette"], edges)
+    cm, norm, edges = C._make_scale(v, kind, s["palette"], breaks, max(f.scale["classes"] for f in fs), center,
+                                    any(f.scale.get("pale") for f in fs))
     name = C._bar_title(legend_title) if legend_title is not None else s["title"]
-    return dict(scale=(cm, norm, edges), classes=(cm, norm, name, C._edge_fmt(edges)), values=v, center=center)
+    return dict(scale=(cm, norm, edges), classes=(cm, norm, name, C._edge_fmt(edges)), values=v, center=center,
+                missing=any(f.scale.get("missing") for f in fs))
 
 
 # title, axis titles and legends as strips
@@ -379,6 +366,8 @@ def _scale_strip(w, kind, args):
         cax = (C._class_bar if kind == "classbar" else C._ladder)(fig, None, *args["classes"])
     else:
         cax = C._value_legend(fig, kind, *args["classes"], args["values"], args["center"])
+    if args["missing"]:
+        return _Strip(fig, cax, "the shared legend", no_data_key(cax, kind))
     return _Strip(fig, cax, "the shared legend")
 
 
