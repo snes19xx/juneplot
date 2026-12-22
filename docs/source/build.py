@@ -747,7 +747,9 @@ def sec_python():
                                                     ("colors", "varsity", "-n", "5", "-f", "python")))),
             p("`juneplot fonts` prints the commands for installing the fonts."),
             h(2, "issues", "Known issues"),
-            "<ul>", f'<li>{md("If text appears in DejaVu Serif after the fonts are installed, the matplotlib font cache is out of date. Pass the font folder to `june.use(fonts=" + chr(34) + "path/to/fonts" + chr(34) + ")`.")}</li>',
+            "<ul>", f"""<li>{md("In version 0.2.0, most charts and all maps fail with `TypeError: can't multiply sequence by non-int of type 'float'` when "
+                                "`june.use()` has not been called. Call `june.use()` once before the first chart. This will be fixed in version 0.2.1.")}</li>""",
+            f'<li>{md("If text appears in DejaVu Serif after the fonts are installed, the matplotlib font cache is out of date. Pass the font folder to `june.use(fonts=" + chr(34) + "path/to/fonts" + chr(34) + ")`.")}</li>',
             "</ul>"]
     return only("py", *out)
 
