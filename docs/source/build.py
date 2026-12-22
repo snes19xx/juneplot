@@ -246,6 +246,7 @@ def sec_start():
           "number formats, and checks for overlapping text before saving a figure.", cls="lead"),
         f'<div class="links">{link_button("https://github.com/snes19xx/juneplot", "View on GitHub", BUTTON_GITHUB, "navy")}'
         f'{link_button("#cite", "Cite", BUTTON_CITE, "green")}</div>', "</header>",
+        p("For advice on choosing chart types, palettes and legends, and on placing map elements, see the [design guide](guide.html)."),
         shell("pip install juneplot", "py"), shell("npm install juneplot d3", "js"),
         python(SNIPPETS["quickstart"]),
         d3('import * as june from "juneplot";\n\nconst chart = ' + to_d3(SNIPPETS["quickstart"]).split("june.use();\n")[1]
@@ -573,7 +574,7 @@ def sec_legends():
            p("The `legend` option takes one of the styles below, or `None`. The position is set by the style."),
            table(["Used for", "Style", "Description"], rows),
            p("`keybox`, `plate` and `circles` are placed in an empty corner of the chart. If no corner is empty, the figure is made taller and the "
-             "legend is placed above the data."),
+             "legend is placed above the data. On a map, the legend is moved to the corner that needs the least extra space."),
            p("`colourbar` and `ruler` change the chart to a continuous colour scale and cannot be combined with `breaks`. `polarity` and `sigma` "
              "are for heatmaps and maps with `center`.")]
     for _, items in kinds:
@@ -745,13 +746,26 @@ def sec_python():
             p("The `juneplot` command lists palettes and prints their colours."),
             shell("\n\n".join(command(*a) for a in (("palettes", "bivariate"), ("colors", "convocation", "-n", "4"),
                                                     ("colors", "varsity", "-n", "5", "-f", "python")))),
-            p("`juneplot fonts` prints the commands for installing the fonts."),
-            h(2, "issues", "Known issues"),
-            "<ul>", f"""<li>{md("In version 0.2.0, most charts and all maps fail with `TypeError: can't multiply sequence by non-int of type 'float'` when "
-                                "`june.use()` has not been called. Call `june.use()` once before the first chart. This will be fixed in version 0.2.1.")}</li>""",
-            f'<li>{md("If text appears in DejaVu Serif after the fonts are installed, the matplotlib font cache is out of date. Pass the font folder to `june.use(fonts=" + chr(34) + "path/to/fonts" + chr(34) + ")`.")}</li>',
-            "</ul>"]
+            p("`juneplot fonts` prints the commands for installing the fonts.")]
     return only("py", *out)
+
+
+def sec_issues():
+    overlay = "`june.overlay` shows only one legend when two of its maps are coloured by category. This will be fixed in version 0.2.1."
+    items = lambda *texts: "<ul>" + "".join(f"<li>{md(t)}</li>" for t in texts) + "</ul>"  # noqa: E731
+    return "".join([
+        h(2, "issues", "Known issues"),
+        only("py", items(
+            "In version 0.2.0, most charts and all maps fail with `TypeError: can't multiply sequence by non-int of type 'float'` when `june.use()` has "
+            "not been called. Call `june.use()` once before the first chart. This will be fixed in version 0.2.1.",
+            overlay,
+            "If text appears in DejaVu Serif after the fonts are installed, the matplotlib font cache is out of date. Pass the font folder to "
+            '`june.use(fonts="path/to/fonts")`.')),
+        only("js", items(
+            "In version 0.2.0, `june.map` fails with `TypeError: e is not iterable` when `extent` is a layer. Use a list with the west, south, east and "
+            "north limits. This will be fixed in version 0.2.1.",
+            overlay)),
+    ])
 
 
 def command(*argv):
@@ -785,7 +799,7 @@ def font(family, path, slant="normal"):
 
 
 def navigation():
-    one_language = {"map-raster": "py", "animation": "js", "matplotlib": "py", "command-line": "py", "issues": "py"}
+    one_language = {"map-raster": "py", "animation": "js", "matplotlib": "py", "command-line": "py"}
     out = []
     parent = ""
     for level, id_, title in NAV:
@@ -839,7 +853,7 @@ const AFTER = {json.dumps(AFTER)};
 def main():
     draw_examples()
     body = "".join([sec_start(), sec_install(), sec_grammar(), sec_setup(), sec_options(), sec_charts(), sec_legends(), sec_multipanel(), sec_maps(),
-                    sec_palettes(), sec_animation(), sec_saving(), sec_errors(), sec_python(), sec_cite()])
+                    sec_palettes(), sec_animation(), sec_saving(), sec_errors(), sec_python(), sec_issues(), sec_cite()])
     out = DOCS / "index.html"
     out.write_text(page(body))
     print("->", out, f"{out.stat().st_size / 1e6:.1f} MB")

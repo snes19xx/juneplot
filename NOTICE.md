@@ -1,6 +1,6 @@
 # Notice
 
-The Python and d3 packages do not bundle fonts or third-party data. The built style guide (`docs/style.html`)
+The Python and d3 packages do not bundle fonts or third-party data. The built design guide (`docs/guide.html`)
 embeds the three typefaces below as web fonts and includes the example map data listed under Data, under
 their own licences. Check each licence before redistributing them separately.
 
@@ -33,3 +33,5 @@ The style guide's example maps use data with their own terms. Do not copy them o
   - U.S. Geological Survey: earthquakes. Public domain.
   - NOAA: HURDAT2 hurricane tracks and ETOPO elevation. Public domain.
   - City of Toronto Open Data: neighbourhoods and their 2021 census populations. Licence and statement above.
+- Design guide (`docs/source/guide/`, written by `scripts/make_guide_data.py`): the North Carolina counties above, simplified.
+  The chart data are made up. The guide's other maps use the layers of the documentation.

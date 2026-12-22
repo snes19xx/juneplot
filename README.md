@@ -10,12 +10,14 @@ into one wrapper. I named it June because I like the name.
 
 Documentation for Python and d3: https://snes19xx.github.io/juneplot/
 
+Design guide, with palettes, chart types, legends and map elements: https://snes19xx.github.io/juneplot/guide.html
+
 | Folder    | What                                                                                       |
 | --------- | ------------------------------------------------------------------------------------------ |
 | `python/` | the Python package, for matplotlib                                                         |
 | `js/`     | the JavaScript package, for d3                                                             |
 | `data/`   | `palettes.json`, the palette definitions both packages read                                |
-| `docs/`   | the documentation (`index.html`), the style guide (`style.html`) and their page source      |
+| `docs/`   | the documentation (`index.html`), the design guide (`guide.html`) and their page source      |
 
 ## Install
 

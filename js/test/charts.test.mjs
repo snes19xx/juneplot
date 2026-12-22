@@ -166,9 +166,12 @@ for (const [name, code] of Object.entries(ANIMATED)) {
     await page.evaluate("document.getAnimations().forEach((x) => x.finish())");
     await page.waitForFunction("document.getAnimations().length === 0");
     assert.equal(await markup(), stillMarkup);
-    // Chrome redraws a few edge pixels after the first screenshot that follows an animation
-    await shot();
-    const seen = await apart(await shot(), stillShot);
+    // after an animation Chrome can take a moment to redraw the last edge pixels
+    let seen = Infinity;
+    for (let tries = 0; tries < 8 && seen >= 60; tries++) {
+      if (tries) await page.waitForTimeout(150);
+      seen = await apart(await shot(), stillShot);
+    }
     assert.ok(seen < 60, `the last frame differs from the still chart in ${seen} values`);
     assert.ok(await apart(frames[0.25], stillShot) > 500);
   });

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Python: charts set the default style when `june.use()` has not been called. They failed before.
+- d3: `extent` accepts a layer.
+- d3: smoother borders on maps.
+- Map legends are placed in the corner that needs the least extra space.
+- Smaller caps and thinner lines on error bars.
+- Documentation: the style guide is now the design guide, `docs/guide.html`, drawn with juneplot.
+
 ## 0.2.0 (2026-12-22)
 
 Python:
