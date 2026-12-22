@@ -525,9 +525,10 @@ def sec_maps():
         example("map_lines", "Lines coloured by category. Their width shows the wind speed in km/h."),
         h(3, "map-places", "Labels, extent and inset"),
         example("map_labels", "Labels from a column, and classes with equal numbers of states."),
-        example("map_extent", "Part of a city, with an inset map."),
+        example("map_extent", "Part of a city, with an inset map and a list of class edges."),
         h(3, "map-north", "North arrows and scale bars"),
-        p("The north arrow is placed in an empty corner, or at the top right next to the title. The scale bar starts at the leftmost point of the map and is placed in the space below it."),
+        p("The north arrow is placed in an empty corner, or at the top right next to the title. The scale bar starts at the leftmost point of the map and is placed in the space below it. A colour "
+          "legend is centred below the map, or placed at the right when it shares a row with the scale bar."),
         example("map_north", "The six north arrows. In a map with `rotate`, the arrow is turned with the map."),
         example("map_scalebars", "The four scale bars."),
         only("py", h(3, "map-raster", "Rasters"),
