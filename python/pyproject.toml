@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "juneplot"
-version = "0.1.1"
+version = "0.2.0.dev0"
 description = "Palettes, typography, legends and a layout check for publication-quality maps and charts in matplotlib."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "snes" }]
-dependencies = ["matplotlib>=3.8", "numpy>=1.24"]
+dependencies = ["matplotlib>=3.8", "numpy>=1.24", "pandas>=1.5"]
 
 [project.urls]
 Homepage = "https://github.com/snes19xx/juneplot"
@@ -22,7 +22,7 @@ juneplot = "juneplot.cli:main"
 
 [project.optional-dependencies]
 maps = ["geopandas>=0.14"]
-test = ["pytest"]
+test = ["pytest", "ipython"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

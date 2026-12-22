@@ -66,7 +66,7 @@ def cmd_fonts(_: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="juneplot",
-        description="Palettes and typography for publication-quality maps and charts. Use it from Python with `import juneplot as jp`.",
+        description="Palettes and typography for publication-quality maps and charts. Use it from Python with `import juneplot as june`.",
         epilog="Run `juneplot <command> --help` for the options of one command.",
     )
     parser.add_argument("--version", action="version", version=f"juneplot {core_version()}")

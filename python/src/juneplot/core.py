@@ -247,6 +247,7 @@ _count = iter(range(10**9))
 
 def _furn(a):
     a.set_gid(_group[0])
+    a.set_clip_on(False)  # may sit outside the map
     return a
 
 
@@ -391,6 +392,11 @@ def _data_axes(fig):
 def data_mask(fig, ax):
     """Boolean image (figure pixels) of where ax draws data. Hides text, legends, grid, ticks,
     spines, furniture and the axes background, renders once, then restores everything."""
+    # a layout engine would move the axes once the labels are hidden
+    engine = fig.get_layout_engine()
+    if engine is not None:
+        fig.canvas.draw()
+        fig.set_layout_engine("none")
     hidden = []
 
     def hide(a):
@@ -417,6 +423,8 @@ def data_mask(fig, ax):
     rgba = np.asarray(fig.canvas.buffer_rgba()).astype(int)
     for a in hidden:
         a.set_visible(True)
+    if engine is not None:
+        fig.set_layout_engine(engine)
     bg = np.array(to_rgb(fig.get_facecolor())) * 255
     diff = np.abs(rgba[..., :3] - bg).sum(axis=2)
     mask = (diff > 24) & (rgba[..., 3] > 0)
