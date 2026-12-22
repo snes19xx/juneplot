@@ -217,7 +217,7 @@ D3_ERRORS = [(code, code) for code in [
 ]]
 
 TILES = {"bar": "bar_grouped", "dot": "dot", "line": "line", "scatter": "scatter_fit", "histogram": "histogram_kde", "box": "box",
-         "raincloud": "raincloud", "dumbbell": "dumbbell", "heatmap": "heatmap", "map": "map_rotated", "multipanel": "multi_rows"}
+         "raincloud": "raincloud", "dumbbell": "dumbbell", "heatmap": "heatmap", "multipanel": "multi_rows", "map": "map_rotated"}
 
 
 def catalogue(what):
@@ -836,8 +836,8 @@ const AFTER = {json.dumps(AFTER)};
 
 def main():
     draw_examples()
-    body = "".join([sec_start(), sec_install(), sec_grammar(), sec_setup(), sec_options(), sec_charts(), sec_maps(), sec_legends(), sec_multipanel(),
-                    sec_animation(), sec_saving(), sec_errors(), sec_palettes(), sec_python(), sec_cite()])
+    body = "".join([sec_start(), sec_install(), sec_grammar(), sec_setup(), sec_options(), sec_charts(), sec_legends(), sec_multipanel(), sec_maps(),
+                    sec_palettes(), sec_animation(), sec_saving(), sec_errors(), sec_python(), sec_cite()])
     out = DOCS / "index.html"
     out.write_text(page(body))
     print("->", out, f"{out.stat().st_size / 1e6:.1f} MB")
