@@ -23,7 +23,7 @@ from to_d3 import to_d3  # noqa: E402
 from juneplot import charts, core  # noqa: E402
 
 rng = np.random.default_rng(4)
-out = {k: [] for k in ("nice", "bar", "grid", "spread", "bins", "kde", "breaks", "sigma", "ramps", "fits", "spearman")}
+out = {k: [] for k in ("nice", "bar", "grid", "spread", "bins", "kde", "breaks", "sigma", "methods", "ramps", "fits", "spearman")}
 axis = plt.figure().add_subplot().xaxis
 for _ in range(300):
     scale = 10.0 ** rng.integers(-3, 6)
@@ -58,16 +58,20 @@ for n in (2, 3, 5, 12, 40, 200):
         keys = ("intercept", "slope", "pseudo_r2" if kind == "logistic" else "r2", "p")
         out["fits"].append([kind, v.tolist(), ys.tolist(), {k: float(fit[k]) for k in keys},
                             [float(fit[k][i]) for k in ("fy", "lo", "hi") for i in (0, 50, 99)]])
+    if n > 20:
+        for how in ("quantiles", "jenks"):
+            out["methods"] += [[v.tolist(), how, k, charts._class_edges(v, how, k)] for k in (4, 5, 7)]
     tied = v.round(0)
     out["spearman"].append([tied.tolist(), y.tolist(), *charts._spearman(tied, y)])
 for kind in ("sequential", "diverging"):
     out["ramps"] += [[p["id"], n, core.colors(p["id"], n)] for p in core.PALETTES[kind] for n in (5, 6, 9)]
 
 snippets = {}
-for group in (examples.CHARTS, examples.LEGENDS, examples.MULTI, examples.PAPERS):
+for group in (examples.CHARTS, examples.LEGENDS, examples.MULTI, examples.MAPS, examples.PAPERS):
     for name, source in group.items():
         snippets[name] = to_d3(source.replace("import juneplot as june\n", "").replace('june.save("chicks.png")', ""))
 data = {k: json.loads(df.to_json(orient="records")) for k, df in examples.make_data().items()}
+data |= {f.stem: json.loads(f.read_text()) for f in sorted((DOCS / "maps").glob("*.geojson"))}
 test = ROOT / "js/test"
 (test / "python-reference.json").write_text(json.dumps(out))
 (test / "snippets.json").write_text(json.dumps(snippets, ensure_ascii=False, indent=1) + "\n")

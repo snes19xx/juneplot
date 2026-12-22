@@ -72,6 +72,9 @@ export function pick(names, palette) {
   return new Map(names.map((n, i) => [n, cols[i]]));
 }
 
+/** The 3 x 3 colours of two variables, rows from low to high. */
+export const bivariate = (id) => bivGrid(findPalette(id, "bivariate").corners, 3);
+
 export function rampId(palette, kind) {
   if (palette == null) return style.colours[kind];
   if (typeof palette !== "string") throw new JuneError(`palette: must be a ${kind} palette id here, for example "${style.colours[kind]}"`);

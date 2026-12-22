@@ -187,6 +187,55 @@ export function classBreaks(v, classes, center = null) {
 
 const tidy = (x) => +x.toPrecision(12);
 
+/** Fisher-Jenks natural breaks: the class edges with the least variance inside classes. */
+export function jenks(values, classes) {
+  let x = d3.sort(values);
+  if (x.length > 1000) x = d3.range(1000).map((i) => x[halfEven((i * (x.length - 1)) / 999)]);
+  const [n, k] = [x.length, Math.min(classes, new Set(x).size)];
+  const [s, q] = [(v) => v, (v) => v * v].map((f) => [0, ...d3.cumsum(x, f)]);
+  const best = d3.range(k + 1).map(() => new Float64Array(n + 1).fill(Infinity));
+  const cut = d3.range(k + 1).map(() => new Int32Array(n + 1));
+  best[0][0] = 0;
+  for (let c = 1; c <= k; c++) {
+    for (let j = c; j <= n; j++) {
+      for (let i = c - 1; i < j; i++) {
+        const total = best[c - 1][i] + (q[j] - q[i] - (s[j] - s[i]) ** 2 / (j - i));
+        if (total < best[c][j]) [best[c][j], cut[c][j]] = [total, i];
+      }
+    }
+  }
+  const edges = [x[n - 1]];
+  for (let [c, j] = [k, n]; c > 0; c--) {
+    j = cut[c][j];
+    edges.push(x[j]);
+  }
+  return edges.reverse();
+}
+
+const halfEven = (v) => (v % 1 === 0.5 && Math.floor(v) % 2 === 0 ? Math.floor(v) : Math.round(v));  // as numpy rounds
+
+/** Edges rounded to 1 or 5 times a power of ten, moving none by more than a tenth of the narrowest class. */
+export function tidyEdges(edges) {
+  const e = d3.sort(new Set(edges));
+  if (e.length < 2) return [e[0], e[0] + 1];
+  const most = d3.min(d3.pairs(e), ([a, b]) => b - a) / 5;
+  let unit = tenTo(Math.floor(Math.log10(most) + 1e-9));
+  if (5 * unit <= most * (1 + 1e-9)) unit *= 5;
+  const out = [Math.floor(e[0] / unit + 1e-9), ...e.slice(1, -1).map((v) => Math.floor(v / unit + 0.5)), Math.ceil(e.at(-1) / unit - 1e-9)];
+  return [...new Set(out)].map((v) => tidy(v * unit));
+}
+
+/** Class edges for number colours: breaks as a list or a method, or round ones. */
+export function classEdges(v, breaks, classes, center = null, kind = null) {
+  if (typeof breaks === "string") {
+    const how = breaks.trim().toLowerCase().replace(/s$/, "");
+    if (how === "quantile") return tidyEdges(d3.range(classes + 1).map((i) => d3.quantile(v, i / classes)));
+    if (how === "jenk") return tidyEdges(jenks(v, classes));
+    if (how !== "round") throw new JuneError(`breaks: "${breaks}": use "quantiles", "jenks", "round" or a list of class edges`);
+  } else if (breaks) return breaks;
+  return kind === "sigma" ? sigmaBreaks(v, center) : classBreaks(v, classes, center);
+}
+
 /** Edges one standard deviation apart around center, two to four each way. */
 export function sigmaBreaks(v, center) {
   const sd = v.length > 1 ? d3.deviation(v) : 0;

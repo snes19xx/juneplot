@@ -1,6 +1,6 @@
 // Legends. Each is measured first, then painted at (x, y): {w, h, paint(sheet, x, y)}, in points.
 import * as d3 from "d3";
-import { JuneError, binCounts, classBreaks, edgeFormat, sigmaBreaks, textFormat, ticks } from "./numbers.mjs";
+import { JuneError, binCounts, classEdges, edgeFormat, textFormat, ticks } from "./numbers.mjs";
 import { SMOOTH, placedTitle } from "./read.mjs";
 import { colours, labelWidth, style, textWidth, write } from "./style.mjs";
 
@@ -78,7 +78,7 @@ export function makeScale({ values, column, center = null, classes, breaks, pale
     throw new JuneError(`legend: "${kind}" draws continuous colour, so breaks: has nothing to set; leave breaks: out, or use `
       + 'legend: "classbar"');
   }
-  const edges = kind === "sigma" && !breaks ? sigmaBreaks(values, center) : breaks ?? classBreaks(values, classes, center);
+  const edges = classEdges(values, breaks, classes, center, kind);
   const n = edges.length - 1;
   const about = { values, column, center, classes, breaks, palette, title, skip, format: edgeFormat(edges) };
   if (!smooth) {
@@ -123,7 +123,18 @@ export function scaleLegend(kind, scale, room, figure) {
     sigma }[kind];
   const longest = scale.edges ? d3.max(scale.edges, (e) => textWidth(scale.format(e), small())) : 0;
   const w = Math.min(room, Math.max(0.45 * figure, scale.edges ? (scale.edges.length - 1) * (longest + 6) : 0));
-  return { side: ["ladder", "ledger", "sigma"].includes(kind), ...make(scale, w, kind) };
+  const side = ["ladder", "ledger", "sigma"].includes(kind);
+  const legend = make(scale, w, kind);
+  if (!scale.missing) return { side, ...legend };
+  // a grey key for shapes with no value
+  const s = small();
+  const key = 1.5 * s + textWidth("No data", s);
+  return { side, w: side ? Math.max(legend.w, key) : legend.w + 1.8 * s + key, h: legend.h + (side ? 2.2 * s : 0), paint(sheet, x, y) {
+    legend.paint(sheet, x, y);
+    const [kx, ky] = side ? [x, y + legend.h + 1.2 * s] : [x + legend.w + 1.8 * s, y + titleRow()];
+    rect(sheet.g, kx, ky, 0.95 * s, 0.95 * s, d3.interpolateRgb(style.paper, style.ink)(0.13));
+    write(sheet, "No data", kx + 1.5 * s, ky + 0.8 * s, muted({ anchor: "start", fill: style.ink }));
+  } };
 }
 
 const titleRow = () => 1.45 * style.size;
@@ -334,6 +345,62 @@ export function circlesLegend({ values, radii, title }) {
       write(sheet, v, x + cx + lead + 3, base - up + 0.32 * s, { size: s, anchor: "start", kind: "key" });
     });
     if (title) write(sheet, title, x, y + 0.8 * style.size, { anchor: "start", kind: "key" });
+  } };
+}
+
+/** Line widths with a value beside each. */
+export function linesLegend({ values, widths, title }) {
+  const s = small();
+  const step = 1.6 * s;
+  const head = title ? 1.5 * style.size : 0;
+  return { w: Math.max(32 + d3.max(values, (v) => textWidth(v, s)), title ? textWidth(title, style.size) : 0), h: head + step * values.length,
+    paint(sheet, x, y) {
+      if (title) write(sheet, title, x, y + 0.8 * style.size, { anchor: "start", kind: "key" });
+      values.toReversed().forEach((v, i) => {
+        const at = y + head + step * (i + 0.5);
+        rule(sheet.g, x, at, x + 24, at, widths.at(-1 - i), style.ink);
+        write(sheet, v, x + 32, at + 0.32 * s, { size: s, anchor: "start", kind: "key" });
+      });
+    } };
+}
+
+/** The 3 x 3 key of two variables, upright or on its corner. missing is [text, colour] or null. */
+export function twoWayLegend({ grid, names, diamond, missing }) {
+  const s = small();
+  const cell = 15;
+  const side = 3 * cell;
+  const half = side / Math.SQRT2;
+  const [a, b] = names.map((n) => textWidth(n, s));
+  const foot = 1.7 * s;
+  const lead = 1.6 * s;
+  const w = diamond ? Math.max(2 * half, a + b + 26) : Math.max(side, a + 12) + lead;
+  const h = (diamond ? 2 * half : Math.max(side, b + 12)) + foot;
+  return { w, h: h + (missing ? 1.7 * s : 0), paint(sheet, x, y) {
+    const base = y + h - foot;
+    const g = sheet.g.append("g").attr("transform", diamond ? `translate(${x + w / 2},${base})rotate(-45)` : `translate(${x + lead},${base})`);
+    grid.forEach((row, r) => row.forEach((c, k) => rect(g, k * cell, -(r + 1) * cell, cell + 0.05, cell + 0.05, c)));
+    const text = { size: s, kind: "key" };
+    const arrow = (x1, y1, x2, y2) => {
+      const t = Math.atan2(y2 - y1, x2 - x1);
+      const tip = [0.45, -0.45].map((d) => `${x2 - 4 * Math.cos(t + d)},${y2 - 4 * Math.sin(t + d)}`);
+      sheet.g.append("path").attr("d", `M${x1},${y1}L${x2},${y2}M${tip[0]}L${x2},${y2}L${tip[1]}`).attr("fill", "none").attr("stroke", style.ink)
+        .attr("stroke-width", 0.6);
+    };
+    if (diamond) {
+      // the first variable grows to the right, the second to the left
+      write(sheet, names[0], x + w, y + h - 0.25 * s, { ...text, anchor: "end" });
+      write(sheet, names[1], x, y + h - 0.25 * s, { ...text, anchor: "start" });
+      for (const d of [1, -1]) arrow(x + w / 2 + d * 8, base - 0.5, x + w / 2 + d * (half - 4), base - half + 9);
+    } else {
+      write(sheet, names[0], x + lead, y + h - 0.25 * s, { ...text, anchor: "start" });
+      write(sheet, names[1], x + 0.95 * s, base, { ...text, anchor: "start", turn: -90 });
+      arrow(x + lead + a + 3, y + h - 0.55 * s, x + lead + a + 12, y + h - 0.55 * s);
+      arrow(x + 0.65 * s, base - b - 3, x + 0.65 * s, base - b - 12);
+    }
+    if (missing) {
+      rect(sheet.g, x, y + h + 0.6 * s, 0.95 * s, 0.95 * s, missing[1]);
+      write(sheet, missing[0], x + 1.5 * s, y + h + 1.4 * s, { ...text, anchor: "start" });
+    }
   } };
 }
 

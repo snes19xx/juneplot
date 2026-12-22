@@ -95,6 +95,15 @@ const REFUSED = {
   'june.box(chicks, {x: "colony", y: "mass", colour: "mass"})': /by itself/,
   'june.dumbbell(orcas, {x: "pod", start: "year", end: "whales"})': /one row/,
   'june.use({colours: {categorical: "varsity"}})': /is a sequential palette/,
+  'june.map("tracts.geojson")': /d3\.json/,
+  'june.map(neighbourhoods, {colour: "tres"})': /Did you mean "trees"/,
+  'june.map(neighbourhoods, {colour: "trees", north: "big"})': /meridian/,
+  'june.map(neighbourhoods, {colour: "trees", breaks: "equal"})': /quantiles/,
+  'june.map(neighbourhoods, {colour: "trees", legend: "sigma"})': /center:/,
+  'june.map(neighbourhoods, {size: "bird"})': /must hold numbers/,
+  'june.map({type: "Point", coordinates: [630000, 4830000]})': /longitude and latitude/,
+  'june.overlay(june.map(neighbourhoods))': /two or more/,
+  'june.overlay(june.map(neighbourhoods), a())': /takes maps/,
   'june.bar([{a: "x", b: "12"}], {x: "a", y: "b"})': /autoType/,
   'june.line(orcas, {x: "year", y: "whales", colour: "pod", legend: "ledger"})': /doesn't fit this chart/,
   'june.multipanel(a(), 3)': /takes june charts/,
@@ -118,6 +127,9 @@ const ANIMATED = {
   heatmap: `june.heatmap(snowpack, {x: "year", y: "range", value: "change", center: 0, labels: true, animate: true})`,
   dot: `june.dot(lizards, {x: "species", y: "temp", error: "ci", animate: true})`,
   barlabels: `june.bar(feeders, {x: "season", y: "visits", colour: "time", barlabels: true, animate: true})`,
+  map: `june.map(neighbourhoods, {colour: "trees", rotate: -18, outline: neighbourhoods, animate: true})`,
+  overlay: `june.overlay(june.map(neighbourhoods, {colour: "trees"}), june.map(nests, {size: "chicks"}), {animate: true})`,
+  routes: `june.map(routes, {colour: "kind", size: "riders", base: [neighbourhoods], animate: true})`,
   panels: `june.multipanel([a(), b()], [c()], {title: "Penguins and orcas", animate: true})`,
 };
 // the SVG without what only an animated chart carries, and without its serial number
@@ -176,4 +188,37 @@ test("animate waits for the chart to be seen, replays, and honours reduced motio
   await draw(ANIMATED.line);
   assert.equal(await states(), "");
   await page.emulateMedia({ reducedMotion: "no-preference" });
+});
+
+// longitude and latitude of a square of `side` metres, near Toronto
+const SQUARE = `const square = (side, turned) => { const [x, y] = [-79.4, 43.7]; const dy = side / 111195 / 2;
+    const dx = dy / Math.cos((y * Math.PI) / 180); const ring = [[x - dx, y - dy], [x - dx, y + dy], [x + dx, y + dy], [x + dx, y - dy], [x - dx, y - dy]];
+    return { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [turned ? ring.toReversed() : ring] } }; };`;
+const box = (sel) => page.locator(sel).first().boundingBox();
+
+test("a map is true to scale and not stretched, whichever way its rings are wound", async () => {
+  for (const turned of [false, true]) {
+    await draw(`june.map(square(10000, ${turned}), {legend: null})`, SQUARE);
+    const shape = await box('svg path[stroke-linejoin="round"]');
+    assert.ok(Math.abs(shape.width / shape.height - 1) < 0.01, `${shape.width} x ${shape.height}`);
+    const bar = await page.evaluate(`(() => { const r = [...document.querySelectorAll('svg rect[stroke-width="0.5"]')].map((e) => e.getBoundingClientRect());
+      return { long: Math.max(...r.map((q) => q.right)) - Math.min(...r.map((q) => q.left)), label: [...document.querySelectorAll("svg text")].at(-1).textContent }; })()`);
+    const metres = parseFloat(bar.label) * (bar.label.endsWith("km") ? 1000 : 1);
+    assert.ok(Math.abs(bar.long / shape.width - metres / 10000) < 0.01, `${bar.label} drawn as ${bar.long} beside ${shape.width}`);
+  }
+});
+
+test("rotate: turns the map anticlockwise, as in Python", async () => {
+  // a line pointing east, turned by 30 degrees, points up to the right
+  await draw(`june.map({ type: "LineString", coordinates: [[-79.5, 43.7], [-79.3, 43.7]] }, {rotate: 30, scalebar: false, north: false})`);
+  const d = await page.evaluate(`document.querySelector('svg path[stroke-linecap="round"]').getAttribute("d")`);
+  const [[x0, y0], [x1, y1]] = [d.match(/M([^L]+)/)[1], d.split("L").at(-1)].map((p) => p.split(",").map(Number));
+  assert.ok(Math.abs((Math.atan2(y0 - y1, x1 - x0) * 180) / Math.PI - 30) < 1);
+});
+
+test("maps in a multipanel share one scale", async () => {
+  const same = await page.evaluate(`(() => { const half = (keep) => ({ type: "FeatureCollection", features: neighbourhoods.features.filter(keep) });
+    const m = june.multipanel(june.map(half((f, i) => i < 80), {colour: "trees"}), june.map(half((f, i) => i >= 80), {colour: "trees"}));
+    const [a, b] = m.june.cells.map((c) => c.l.spec.scale.edges.join()); return a === b && june.check(m).length === 0; })()`);
+  assert.equal(same, true);
 });

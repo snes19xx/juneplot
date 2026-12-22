@@ -1,0 +1,486 @@
+// Maps from GeoJSON: polygons, points and lines, over a grey base, with a scale bar, north arrow, inset and names.
+import * as d3 from "d3";
+import { circlesLegend, linesLegend, makeScale, twoWayLegend } from "./legends.mjs";
+import { JuneError, sizeKeys } from "./numbers.mjs";
+import {
+  CLASSED, DIVERGING, FRAMED, column, fixedTitle, groupOf, legendOf, levels, missing, numeric,
+} from "./read.mjs";
+import { bivariate, pick, rampId, style, textOn, textWidth, write } from "./style.mjs";
+
+const NORTH = ["arrow", "half_dart", "tilted_dart", "paper_plane", "star", "meridian"];
+const SCALEBARS = ["alternating", "hairline", "double"];
+const EARTH = 6371008.8;
+const FINE = 1000;  // planar coordinates are kept at this scale
+export const NO_DATA = "No data";
+
+/** Paper with a share of ink in it. */
+export const grey = (share) => d3.interpolateRgb(style.paper, style.ink)(share);
+
+// reading GeoJSON
+
+function features(data, role) {
+  const list = Array.isArray(data) ? data : data?.type === "FeatureCollection" ? data.features : data?.type === "Feature" ? [data]
+    : data?.coordinates || data?.geometries ? [{ type: "Feature", properties: {}, geometry: data }] : null;
+  if (!list) {
+    throw new JuneError(`${role} must be GeoJSON, for example the result of await d3.json("tracts.geojson")`
+      + `${typeof data === "string" ? ". Files, and rasters, can't be read by name in d3" : ""}`);
+  }
+  const kept = list.filter((f) => f?.geometry?.coordinates?.length || f?.geometry?.geometries?.length);
+  if (!kept.length) throw new JuneError(`${role} has no shapes to draw`);
+  let [x, y] = [0, 0];
+  for (let c = kept[0].geometry.coordinates; ; c = c[0]) {
+    if (typeof c[0] === "number") {
+      [x, y] = c;
+      break;
+    }
+  }
+  if (Math.abs(x) > 360 || Math.abs(y) > 90) {
+    throw new JuneError(`${role} must be in longitude and latitude, as GeoJSON is; these coordinates are projected (${x}, ${y})`);
+  }
+  return kept.map(rewound);
+}
+
+// d3 reads a ring wound the wrong way as everything outside it
+function rewound(f) {
+  const turn = (rings) => {
+    const area = d3.geoArea({ type: "Polygon", coordinates: [rings[0]] });
+    return rings.map((r, i) => {
+      const big = i ? d3.geoArea({ type: "Polygon", coordinates: [r] }) < 2 * Math.PI : area > 2 * Math.PI;
+      return big ? r.toReversed() : r;
+    });
+  };
+  const { type, coordinates } = f.geometry;
+  if (type === "Polygon") return { ...f, geometry: { type, coordinates: turn(coordinates) } };
+  if (type === "MultiPolygon") return { ...f, geometry: { type, coordinates: coordinates.map(turn) } };
+  return f;
+}
+
+function kindOf(list) {
+  const kinds = [...new Set(list.map((f) => f.geometry.type.replace("Multi", "")))];
+  if (kinds.length > 1) {
+    throw new JuneError(`the data mix ${kinds.sort().join(" and ")} shapes; draw each kind with its own june.map and combine them with `
+      + "june.overlay");
+  }
+  if (!["Polygon", "Point", "LineString"].includes(kinds[0])) throw new JuneError(`june.map draws polygons, points and lines, not ${kinds[0]}`);
+  return kinds[0];
+}
+
+const collection = (list) => ({ type: "FeatureCollection", features: list });
+const listed = (x) => (x == null ? [] : Array.isArray(x) && x[0]?.type !== "Feature" ? x : [x]);
+
+// projecting: planar coordinates at a fixed scale, y down
+
+function suited(list, given, rotate) {
+  if (given && typeof given !== "function") throw new JuneError("crs: takes a d3 projection, for example d3.geoAlbers()");
+  const [[w, s], [e, n]] = d3.geoBounds(collection(list));
+  const wide = e >= w ? e - w : e - w + 360;
+  const [lon, lat] = [w + wide / 2, (s + n) / 2];
+  const world = !given && wide > 150;
+  const projection = given ?? (world ? d3.geoEqualEarth() : wide > 9 || n - s > 15 ? d3.geoAzimuthalEqualArea().rotate([-lon, -lat])
+    : d3.geoTransverseMercator().rotate([-lon, -lat]));
+  if (projection.angle) projection.angle(rotate);
+  projection.scale(FINE).translate([0, 0]);
+  projection.precision?.(0.05);
+  projection.clipExtent?.(null);
+  return { projection, world, centre: [lon, lat] };
+}
+
+/** The outlines of a shape as arrays of planar points. */
+function planar(projection, shape) {
+  const lines = [];
+  const at = (x, y) => lines.at(-1).push([x, y]);
+  d3.geoPath(projection, { moveTo: (x, y) => { lines.push([[x, y]]); }, lineTo: at, closePath() { lines.at(-1).push(lines.at(-1)[0]); },
+    arc() {}, beginPath() {} })(shape);
+  return lines;
+}
+
+// line segments that belong to one shape only: the outer edge of a layer whose shapes share their corners
+function outerEdges(list) {
+  const seen = new Map();
+  const key = ([x, y]) => `${x.toFixed(6)},${y.toFixed(6)}`;
+  const rings = list.flatMap((f) => (f.geometry.type === "Polygon" ? f.geometry.coordinates : f.geometry.coordinates.flat()));
+  if (list.length === 1) return rings;
+  for (const ring of rings) {
+    for (const [a, b] of d3.pairs(ring)) {
+      const id = [key(a), key(b)].sort().join(" ");
+      seen.set(id, (seen.get(id) ?? 0) + 1);
+    }
+  }
+  const out = [];
+  for (const ring of rings) {
+    let run = null;
+    for (const [a, b] of d3.pairs(ring)) {
+      if (seen.get([key(a), key(b)].sort().join(" ")) > 1) run = null;
+      else if (run) run.push(b);
+      else out.push(run = [a, b]);
+    }
+  }
+  // borders that don't quite meet leave short pieces inside the layer
+  const long = out.map((run) => d3.geoLength({ type: "LineString", coordinates: run }));
+  return out.filter((_, i) => long[i] > d3.sum(long) / 400);
+}
+
+// composing
+
+const LAYER = ["colour", "color", "group", "size", "labels", "breaks", "classes", "center", "order", "palette", "unit", "legend", "legend_title",
+  "format"];
+
+/** What june.map draws for one or more layers: [{data, o}]. The first sets the projection, rotation and extent. */
+export function compose(layers, o, shared = {}) {
+  const lists = layers.map((l) => features(l.data, "data"));
+  const rotate = Number(o.rotate ?? 0);
+  const { projection, world, centre } = suited(lists[0], o.crs, rotate);
+  const north = furniture("north", o.north ?? (rotate ? "tilted_dart" : false), NORTH, "arrow");
+  const bar = furniture("scalebar", o.scalebar ?? true, SCALEBARS, "alternating");
+  const base = listed(o.base).map((g) => features(g, "base"));
+  const outline = listed(o.outline).map((g) => features(g, "outline"));
+  const parts = layers.map((l, i) => layer(lists[i], l.o, i, projection, shared));
+
+  const bounds = (list) => d3.geoPath(projection).bounds(collection(list));
+  let boxes = [...lists, ...outline].map(bounds);
+  if (o.extent) {
+    const e = o.extent;
+    const four = Array.isArray(e) && e.length === 4 && e.every((v) => typeof v === "number");
+    const edge = (a, b) => d3.range(21).map((k) => [a[0] + ((b[0] - a[0]) * k) / 20, a[1] + ((b[1] - a[1]) * k) / 20]);
+    const [a, b, c, d] = e;
+    boxes = [four ? bounds([{ type: "Feature", properties: {}, geometry: { type: "LineString",
+      coordinates: [...edge([a, b], [c, b]), ...edge([c, b], [c, d]), ...edge([c, d], [a, d]), ...edge([a, d], [a, b])] } }]) : bounds(features(e, "extent"))];
+  }
+  const [x0, y0] = [d3.min(boxes, (b) => b[0][0]), d3.min(boxes, (b) => b[0][1])];
+  const [x1, y1] = [d3.max(boxes, (b) => b[1][0]), d3.max(boxes, (b) => b[1][1])];
+  const pad = 0.015 * Math.max(x1 - x0, y1 - y0) || 1;
+  const box = [[x0 - pad, x1 + pad], [y0 - pad, y1 + pad]];
+  const edges = outline.flatMap((list) => (kindOf(list) === "Polygon" ? outerEdges(list) : list.map((f) => f.geometry.coordinates)))
+    .map((coordinates) => ({ type: "LineString", coordinates }));
+
+  const scaled = parts.find((p) => p.scale);
+  const keyed = parts.find((p) => p.key);
+  const framed = [...parts.flatMap((p) => p.framed), ...(o.inset ? [insetMap(features(o.inset, "inset"), projection)] : []),
+    ...(north ? [northArrow(north, rotate)] : [])];
+  const onPage = (sx, sy) => {
+    const k = sx(1) - sx(0);
+    return d3.geoPath(projection.scale(FINE * k).translate([sx(0), sy(0)]));
+  };
+  const back = () => projection.scale(FINE).translate([0, 0]);
+  return {
+    map: { shape: (box[1][1] - box[1][0]) / (box[0][1] - box[0][0]), box, bar: world ? null : bar, metres: EARTH / FINE,
+      stretch: stretch(projection, centre) },
+    bare: true, x: { names: [], lim: box[0] }, y: { names: [], lim: box[1].toReversed() }, xlabel: "", ylabel: "",
+    key: keyed?.key ?? null, legend: keyed?.legend ?? null, scale: scaled?.scale ?? null, scaleLegend: scaled?.scaleLegend ?? null,
+    extra: parts.flatMap((p) => p.extra ?? []), framed,
+    occupied: (sx, sy) => merge(parts.map((p) => p.occupied(sx, sy))),
+    marks(g, sx, sy, move) {
+      const path = onPage(sx, sy);
+      base.forEach((list, k) => {
+        const kind = kindOf(list);
+        const lines = kind === "LineString";
+        const el = g.append("path").attr("d", path.pointRadius(1)(collection(list))).attr("fill", lines ? "none" : grey(kind === "Point" ? 0.3 : [0.07, 0.12, 0.17][k % 3]))
+          .attr("stroke", lines ? grey(0.22) : null).attr("stroke-width", 0.5);
+        move.fade(el, 0, 0, 0, 0.6);
+      });
+      parts.forEach((p) => p.marks(g, path, sx, sy, move));
+      if (edges.length) {
+        const el = g.append("path").attr("d", path({ type: "GeometryCollection", geometries: edges })).attr("fill", "none").attr("stroke", style.ink)
+          .attr("stroke-width", 0.8).attr("stroke-linejoin", "round");
+        move.fade(el, 0.9, 0, 0, 0.6);
+      }
+      back();
+    },
+    over(sheet, sx, sy, move, placed) {
+      const taken = [...placed];
+      parts.forEach((p) => p.names(sheet, sx, sy, move, taken));
+    },
+  };
+}
+
+export const layerOptions = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => LAYER.includes(k)));
+
+// how far the projection stretches lengths at the centre, 1 for the ones chosen here
+function stretch(projection, [lon, lat]) {
+  const [a, b] = [projection([lon, lat]), projection([lon, lat + 0.01])];
+  return a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) / (FINE * 0.01 * (Math.PI / 180)) : 1;
+}
+
+function furniture(name, given, styles, usual) {
+  if (given === false || given === null) return null;
+  const k = given === true ? usual : String(given).toLowerCase().replaceAll(" ", "_");
+  if (!styles.includes(k)) throw new JuneError(`${name}: "${given}": use ${styles.map((s) => `"${s}"`).join(", ")}, true or false`);
+  return k;
+}
+
+const merge = (all) => ({ boxes: all.flatMap((a) => a.boxes ?? []), dots: all.flatMap((a) => a.dots ?? []), lines: all.flatMap((a) => a.lines ?? []),
+  areas: all.flatMap((a) => a.areas ?? []) });
+
+// one layer
+
+function layer(list, o, i, projection, shared) {
+  const kind = kindOf(list);
+  const rows = list.map((f) => f.properties ?? {});
+  const given = groupOf(o);
+  const size = o.size == null ? null : numeric(rows, column(rows, o.size, "size"), "size");
+  const circles = size !== null && kind === "Polygon";
+  const sizes = size && rows.map((r) => (missing(r[size]) ? NaN : r[size]));
+  if (sizes?.some((v) => v < 0)) throw new JuneError(`size: "${size}" has negative values, which a size can't show`);
+  const alone = [...pick(d3.range(i + 1).map(String), given === null ? o.palette : null).values()][i];
+  const framed = [];
+  const out = { framed, key: null, scale: null };
+  const sizeStyles = size ? ["circles", "lines"] : [];
+  let fill;
+  let kindOfLegend;
+  if (given === null) {
+    kindOfLegend = legendOf(o, size ? "circles" : null, sizeStyles);
+    fill = rows.map(() => alone);
+  } else if (Array.isArray(given)) {
+    fill = twoColours(rows, given, o, framed);
+    kindOfLegend = "circles";
+  } else {
+    column(rows, given, "colour");
+    const values = rows.map((r) => r[given]);
+    const seen = values.filter((v) => !missing(v));
+    const gaps = seen.length < values.length;
+    if (seen.length && seen.every((v) => typeof v === "number")) {
+      const center = o.center ?? null;
+      kindOfLegend = legendOf(o, "classbar", [...CLASSED, ...(center === null ? [] : DIVERGING), ...sizeStyles]);
+      out.scale = shared.scale ?? { ...makeScale({ values: seen, column: given, center, classes: o.classes ?? 6, breaks: o.breaks, skip: center === null,
+        palette: rampId(o.palette, center === null ? "sequential" : "diverging"), title: fixedTitle(o.legend_title) ?? [given, o.unit] },
+      kindOfLegend), missing: gaps };
+      out.scaleLegend = [...CLASSED, ...DIVERGING].includes(kindOfLegend) ? kindOfLegend : null;
+      fill = values.map((v) => (missing(v) ? grey(0.13) : out.scale.colour(v)));
+    } else {
+      if (!seen.length) throw new JuneError("every value to colour by is missing");
+      const cmap = pick(levels(values, o.order), o.palette);
+      kindOfLegend = legendOf(o, "keybox", ["inline", ...FRAMED, ...sizeStyles]);
+      fill = values.map((v) => (missing(v) ? grey(0.13) : cmap.get(v)));
+      out.key = { column: given, cmap, symbol: kind === "LineString" ? "line" : kind === "Polygon" && !circles ? "square" : "dot" };
+      out.legend = ["inline", ...FRAMED].includes(kindOfLegend) ? kindOfLegend : null;
+      if (gaps) out.extra = [{ name: NO_DATA, colour: grey(0.13), symbol: out.key.symbol }];
+    }
+  }
+
+  const sizeTitle = (given === null && fixedTitle(o.legend_title)) || size;
+  const seen = sizes?.filter((v) => !Number.isNaN(v)) ?? [];
+  const [lo, hi] = d3.extent(seen);
+  const say = d3.format(",");
+  const wide = (q) => 0.4 + (3.6 * (q - lo)) / (hi - lo || 1);
+  const radius = (q) => Math.sqrt(Math.max(1.5, (420 * q) / (hi || 1))) / 2;
+  if (size && kindOfLegend !== null) {
+    const keys = sizeKeys(lo, hi).filter((q) => kind === "LineString" || q > 0);
+    framed.push(kind === "LineString" ? linesLegend({ values: keys.map(say), widths: keys.map(wide), title: sizeTitle })
+      : circlesLegend({ values: keys.map(say), radii: keys.map(radius), title: sizeTitle }));
+  }
+
+  const flat = list.map((f) => planar(projection, f));
+  const centres = kind === "Point" ? list.map((f) => projection(f.geometry.type === "Point" ? f.geometry.coordinates : f.geometry.coordinates[0]))
+    : kind === "Polygon" && (circles || o.labels) ? flat.map(middle) : flat.map((lines) => lines[0]?.[Math.floor(lines[0].length / 2)] ?? [0, 0]);
+  const r = rows.map((_, k) => (!size ? 1.87 : Number.isNaN(sizes[k]) ? 0 : radius(sizes[k])));
+  const dots = kind === "Point" || circles;
+  const names = o.labels == null ? null : rows.map((row) => row[column(rows, o.labels, "labels")]);
+  return { ...out,
+    occupied(sx, sy) {
+      const at = ([x, y]) => [sx(x), sy(y)];
+      const shapes = kind === "Polygon" ? { areas: flat.flatMap((lines) => lines.map((l) => l.map(at))) } : kind === "LineString"
+        ? { lines: flat.flatMap((lines) => lines.map((l) => l.map(at))) } : {};
+      return { ...shapes, dots: dots ? centres.map((c, k) => [...at(c), r[k]]) : [] };
+    },
+    marks(g, path, sx, sy, move) {
+      const [left, right] = sx.range();
+      const wait = (x) => 0.2 + 0.7 * Math.max(0, Math.min(1, (x - left) / (right - left)));
+      if (kind !== "Point") {
+        list.forEach((f, k) => {
+          const el = g.append("path").attr("d", path(f)).attr("stroke-linejoin", "round").attr("stroke-linecap", "round");
+          if (kind === "Polygon") {
+            el.attr("fill", circles ? grey(0.07) : fill[k]).attr("stroke", style.paper).attr("stroke-width", list.length < 800 ? 0.3 : 0.12);
+            move.fade(el, circles ? 0 : wait(sx(centres[k][0])), 0, 0, 0.5);
+          } else {
+            el.attr("fill", "none").attr("stroke", fill[k]).attr("stroke-width", !size ? 1 : Number.isNaN(sizes[k]) ? 0.2 : wide(sizes[k]));
+            move.draw(el, 0.2 + (0.6 * k) / list.length);
+          }
+        });
+      }
+      if (!dots) return;
+      for (const k of d3.sort(d3.range(list.length), (q) => -r[q])) {
+        if (!r[k]) continue;
+        const [x, y] = [sx(centres[k][0]), sy(centres[k][1])];
+        move.pop(g.append("circle").attr("cx", x).attr("cy", y).attr("r", r[k]).attr("fill", fill[k]).attr("stroke", style.paper)
+          .attr("stroke-width", 0.35).attr("opacity", size ? 0.88 : null), x, y, wait(x));
+      }
+    },
+    names(sheet, sx, sy, move, taken) {
+      if (names) placeNames({ names, kind: dots ? "Point" : kind, centres, flat, r, fill }, sheet, sx, sy, move, taken);
+    } };
+}
+
+function twoColours(rows, given, o, framed) {
+  if (given.length !== 2) throw new JuneError('colour: takes one column, or a pair of number columns: colour: ["income", "heat"]');
+  if (o.center != null || o.breaks != null) {
+    throw new JuneError("center: and breaks: are for one colour column; two columns are each cut into thirds");
+  }
+  const cols = given.map((c) => numeric(rows, column(rows, c, "colour"), "colour"));
+  const grid = bivariate(rampId(o.palette, "bivariate"));
+  const cuts = cols.map((c) => {
+    const v = rows.map((r) => r[c]).filter((x) => !missing(x));
+    return [d3.quantile(v, 1 / 3), d3.quantile(v, 2 / 3)];
+  });
+  const ok = rows.map((r) => cols.every((c) => !missing(r[c])));
+  const kind = legendOf(o, "bisquare", ["bisquare", "bidiamond"]);
+  const names = o.legend_title ?? cols;
+  if (!Array.isArray(names) || names.length !== 2) throw new JuneError('legend_title: names both variables here: ["Income", "Heat"]');
+  if (kind) framed.push(twoWayLegend({ grid, names, diamond: kind === "bidiamond", missing: ok.every(Boolean) ? null : [NO_DATA, grey(0.13)] }));
+  return rows.map((r, k) => (ok[k] ? grid[d3.bisectRight(cuts[1], r[cols[1]])][d3.bisectRight(cuts[0], r[cols[0]])] : grey(0.13)));
+}
+
+// names
+
+const crossing = (line, y) => d3.pairs(line).filter(([a, b]) => (a[1] > y) !== (b[1] > y)).map(([a, b]) => a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+
+/** The point of a polygon with the most room around it: the widest gap over a set of heights. */
+function middle(lines) {
+  const big = d3.greatest(lines, (l) => Math.abs(d3.polygonArea(l)));
+  if (!big) return [0, 0];
+  const [lo, hi] = d3.extent(big, (p) => p[1]);
+  let best = [0, big[0]];
+  d3.range(1, 24).forEach((k) => {
+    const y = lo + ((hi - lo) * k) / 24;
+    const xs = d3.sort(lines.flatMap((l) => crossing(l, y)));
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const room = Math.min(xs[i + 1] - xs[i], 3 * Math.min(y - lo, hi - y));
+      if (room > best[0]) best = [room, [(xs[i] + xs[i + 1]) / 2, y]];
+    }
+  });
+  return best[1];
+}
+
+function placeNames({ names, kind, centres, flat, r, fill }, sheet, sx, sy, move, taken) {
+  const s = style.size - 1;
+  const [[left, right], [bottom, top]] = [sx.range(), sy.range()];
+  const at = ([x, y]) => [sx(x), sy(y)];
+  if (kind === "Point") centres.forEach((c, k) => taken.push([at(c)[0] - r[k], at(c)[1] - r[k], at(c)[0] + r[k], at(c)[1] + r[k]]));
+  const order = d3.sort(d3.range(names.length), (k) => (kind === "Point" ? -r[k] : -d3.sum(flat[k], (l) => Math.abs(d3.polygonArea(l)))));
+  for (const k of order) {
+    if (missing(names[k])) continue;
+    const text = String(names[k]);
+    const [w, [x, y]] = [textWidth(text, s), at(centres[k])];
+    const off = r[k] + 4.5;
+    const box = (cx, cy) => [cx - w / 2, cy - s / 2, cx + w / 2, cy + s / 2];
+    const tries = kind === "Point" ? [box(x + off + w / 2, y), box(x - off - w / 2, y), box(x, y - off - s / 2), box(x, y + off + s / 2)]
+      : kind === "LineString" ? [box(x, y - s)] : [box(x, y)];
+    const spot = tries.find((b) => b[0] > left && b[2] < right && b[1] > top && b[3] < bottom
+      && !taken.some((t) => b[0] - 4 < t[2] && t[0] - 4 < b[2] && b[1] - 4 < t[3] && t[1] - 4 < b[3])
+      && (kind !== "Polygon" || holds(flat[k].map((l) => l.map(at)), b)));
+    if (!spot) continue;
+    taken.push(spot);
+    move.fade(write(sheet, text, (spot[0] + spot[2]) / 2, (spot[1] + spot[3]) / 2 + 0.32 * s, { size: s, kind: "value",
+      fill: kind === "Polygon" ? textOn(fill[k]) : style.ink }), 1, 0, 3);
+  }
+}
+
+/** Whether a box lies inside a polygon: its rows cross no edge, and its middle is inside. */
+function holds(lines, [x0, y0, x1, y1]) {
+  return d3.range(5).every((k) => {
+    const xs = lines.flatMap((l) => crossing(l, y0 + ((y1 - y0) * k) / 4));
+    return xs.filter((x) => x < x0).length % 2 === 1 && !xs.some((x) => x >= x0 && x <= x1);
+  });
+}
+
+// inset, north arrow, scale bar
+
+function insetMap(list, main) {
+  const { projection } = suited(list, null, 0);
+  const [[x0, y0], [x1, y1]] = d3.geoPath(projection).bounds(collection(list));
+  const shape = (y1 - y0) / (x1 - x0);
+  return { keep: true, sized(room) {
+    const h = Math.min(0.2 * room * shape, 0.24 * room);
+    return { w: h / shape, h };
+  }, paint(sheet, x, y, { w }, corners) {
+    const k = w / (x1 - x0);
+    projection.scale(FINE * k).translate([x - x0 * k, y - y0 * k]);
+    const path = d3.geoPath(projection);
+    const lines = kindOf(list) === "LineString";
+    sheet.g.append("path").attr("d", path(collection(list))).attr("fill", lines ? "none" : grey(0.16)).attr("stroke", lines ? grey(0.4) : style.paper)
+      .attr("stroke-width", 0.25);
+    const seen = corners.map((c) => main.invert(c)).filter(Boolean).map((c) => projection(c));
+    const [[a, c], [b, d]] = [d3.extent(seen, (p) => p[0]), d3.extent(seen, (p) => p[1])];
+    const red = pick(["_", "red"], null).get("red");
+    const mark = sheet.g.append("rect");
+    if (c - a < 4) mark.attr("x", (a + c) / 2 - 2.2).attr("y", (b + d) / 2 - 2.2).attr("width", 4.4).attr("height", 4.4).attr("fill", red);
+    else mark.attr("x", a).attr("y", b).attr("width", c - a).attr("height", d - b).attr("fill", "none").attr("stroke", red);
+    projection.scale(FINE).translate([0, 0]);
+  } };
+}
+
+function northArrow(kind, rotate) {
+  const s = style.size - 1;
+  const size = 30;
+  return { keep: true, w: 24, h: 40 + s, paint(sheet, x, y) {
+    const [cx, cy] = [x + 12, y + 23 + s];
+    const g = sheet.g.append("g").attr("transform", `translate(${cx},${cy})rotate(${-rotate})`);
+    const shape = (pts, fill, width = 0.6) => g.append("path").attr("d", `M${pts.map(([a, b]) => `${a * size},${-b * size}`).join("L")}Z`)
+      .attr("fill", fill).attr("stroke", width ? style.ink : null).attr("stroke-width", width).attr("stroke-linejoin", "round");
+    const line = (a, b, width) => g.append("line").attr("y1", -a * size).attr("y2", -b * size).attr("stroke", style.ink).attr("stroke-width", width);
+    const star = (r1, r2, turn) => d3.range(8).map((i) => {
+      const [r, t] = [i % 2 ? r2 : r1, turn + (i * Math.PI) / 4];
+      return [r * Math.sin(t), r * Math.cos(t)];
+    });
+    if (kind === "arrow") {
+      line(-0.5, 0.42, 0.8);
+      shape([[0, 0.5], [-0.1, 0.28], [0, 0.34], [0.1, 0.28]], style.ink);
+    } else if (kind === "half_dart") {
+      shape([[0, 0.5], [-0.17, -0.45], [0, -0.3]], style.paper);
+      shape([[0, 0.5], [0.17, -0.45], [0, -0.3]], style.ink);
+    } else if (kind === "tilted_dart") shape([[0, 0.5], [0.28, -0.45], [0, -0.22], [-0.28, -0.45]], style.ink, 0);
+    else if (kind === "paper_plane") {
+      shape([[0, 0.5], [-0.3, -0.38], [-0.035, -0.25]], style.paper);
+      shape([[0, 0.5], [0.3, -0.38], [0.035, -0.25]], grey(0.35));
+      shape([[0, 0.5], [-0.035, -0.25], [0, -0.5], [0.035, -0.25]], style.ink, 0.4);
+    } else if (kind === "star") {
+      shape(star(0.34, 0.07, Math.PI / 4), "none", 0.4);
+      shape(star(0.5, 0.09, 0), style.ink, 0.4);
+    } else {
+      line(-0.5, 0.5, 0.5);
+      g.append("circle").attr("r", 0.08 * size).attr("fill", style.paper).attr("stroke", style.ink).attr("stroke-width", 0.6);
+    }
+    const t = (rotate * Math.PI) / 180;
+    const slanted = ["tilted_dart", "meridian"].includes(kind);
+    write(sheet, kind === "meridian" ? "n" : "N", cx - 0.5 * size * Math.sin(t), cy - 0.5 * size * Math.cos(t) - 4, { size: style.size + 1,
+      italic: slanted, kind: "key" });
+  } };
+}
+
+/** The largest 1, 2 or 5 times a power of ten that fits. */
+function round(length) {
+  const power = Number(`1e${Math.floor(Math.log10(length))}`);
+  return [5, 2, 1].map((k) => k * power).find((v) => v <= length * (1 + 1e-9));
+}
+
+/** A scale bar for a map of `wide` points and `metres` metres across. */
+export function scaleBar(kind, wide, metres) {
+  const s = style.size - 1;
+  const length = round(0.26 * metres);
+  const label = length >= 1000 ? `${d3.format(",")(length / 1000)} km` : `${length} m`;
+  const long = (wide * length) / metres;
+  const left = 0.6 * s;
+  return { w: left + long + textWidth(label, s) / 2 + 4, h: (kind === "double" ? 3.1 : 1.9) * s + 4, paint(sheet, x0, y0, move) {
+    const [x, y] = [x0 + left, y0 + s + 6];
+    const g = sheet.g.append("g");
+    const rule = (a, b, c, d, width) => g.append("line").attr("x1", a).attr("y1", b).attr("x2", c).attr("y2", d).attr("stroke", style.ink)
+      .attr("stroke-width", width);
+    if (kind === "alternating") {
+      d3.range(4).forEach((i) => g.append("rect").attr("x", x + (i * long) / 4).attr("y", y).attr("width", long / 4).attr("height", 3.4)
+        .attr("fill", i % 2 ? style.paper : style.ink).attr("stroke", style.ink).attr("stroke-width", 0.5));
+    } else {
+      rule(x, y + 3, x + long, y + 3, 0.8);
+      [0, 0.5, 1].forEach((k) => rule(x + k * long, y + 3, x + k * long, y + 3 - (k === 0.5 ? 2.6 : 4), 0.6));
+    }
+    const text = { size: s, kind: "key" };
+    write(sheet, "0", x, y - 3, text);
+    write(sheet, label, x + long, y - 3, text);
+    if (kind === "double") {
+      const miles = round((length / 1609.344) * 1000) / 1000;
+      const far = (miles * 1609.344 * long) / length;
+      [0, 0.5, 1].forEach((k) => rule(x + k * far, y + 3, x + k * far, y + 3 + (k === 0.5 ? 2.6 : 4), 0.6));
+      write(sheet, "0", x, y + 9 + 0.7 * s, text);
+      write(sheet, `${d3.format(",")(miles)} mi`, x + far, y + 9 + 0.7 * s, text);
+    }
+    move.grow(g, "X", x, 0, 0.1, 0.6);
+  } };
+}

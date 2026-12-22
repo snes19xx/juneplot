@@ -5,6 +5,7 @@ import * as d3 from "d3";
 import * as charts from "./charts.mjs";
 import { layout, natural, paint } from "./layout.mjs";
 import { motion, onView } from "./motion.mjs";
+import { compose, layerOptions } from "./maps.mjs";
 import { arrange } from "./multipanel.mjs";
 import { JuneError } from "./numbers.mjs";
 import { read } from "./read.mjs";
@@ -50,6 +51,8 @@ const CATALOGUES = {
     dumbbell: "compare two values per category (before and after)",
     heatmap: "show a number across two categories",
     raincloud: "show the shape, spread and every value per category",
+    map: "draw polygons, points or lines from GeoJSON",
+    overlay: "draw maps on top of each other: june.overlay(a, b)",
     multipanel: "put several charts in one figure: june.multipanel(a, b) or june.multipanel([a, b], [c])",
   },
   legends: {
@@ -67,7 +70,10 @@ const CATALOGUES = {
     ledger: "a table beside the chart: key, range and count; heatmap, number colours",
     polarity: "diverging classes with a heavy centre tick, 'lower' and 'higher'; heatmap with center:",
     sigma: "diverging steps beside the chart, in standard deviations from the centre; heatmap with center:",
-    circles: "nested circles with values on leaders; default for scatter with size:",
+    circles: "nested circles with values on leaders; default for scatter and map with size:",
+    lines: "line widths with a value beside each; default for a map of lines with size:",
+    bisquare: "3 x 3 square of two variables; default for a map with two colour columns",
+    bidiamond: "the same square on its corner; map with two colour columns",
     null: "no legend; any chart",
   },
   fits: {
@@ -94,18 +100,18 @@ export function list(what = "charts", kind = null) {
 // charts
 
 function chart(kind, make) {
-  return (data, options) => {
-    const o = read(kind, options);
-    const prepare = (opts, shared) => make(data, opts, shared);
-    const spec = { ...prepare(o), kind, title: o.title ?? "", prepare, options: o };
-    const w = inches(o.width);
-    const l = layout(spec, w, o.height ? o.height * 72 : natural(spec, w));
-    return finish(w, l.h, (sheet) => {
-      if (o.animate) sheet.move = motion();
-      paint(sheet, l, 0, 0);
-      return sheet.move?.moves;
-    }, { spec, stats: spec.results ?? [] });
-  };
+  return (data, options) => render(kind, read(kind, options), (opts, shared) => make(data, opts, shared));
+}
+
+function render(kind, o, prepare) {
+  const spec = { ...prepare(o), kind, title: o.title ?? "", prepare, options: o };
+  const w = inches(o.width);
+  const l = layout(spec, w, o.height ? o.height * 72 : natural(spec, w));
+  return finish(w, l.h, (sheet) => {
+    if (o.animate) sheet.move = motion();
+    paint(sheet, l, 0, 0);
+    return sheet.move?.moves;
+  }, { spec, stats: spec.results ?? [] });
 }
 
 /** Compare amounts across categories. error: is a column or "sd", "se", "ci". */
@@ -126,6 +132,32 @@ export const raincloud = chart("raincloud", charts.raincloud);
 export const dumbbell = chart("dumbbell", charts.dumbbell);
 /** Show a number across two categories in classed colour. center: makes the palette diverging. */
 export const heatmap = chart("heatmap", charts.heatmap);
+
+/** Draw polygons, points or lines from GeoJSON. colour: is a property of categories or numbers, or two number
+ *  properties; size: is a number for circles or line widths. */
+export function map(data, options) {
+  const o = read("map", options);
+  return render("map", o, (opts, shared) => ({ ...compose([{ data, o: opts }], opts, shared), layers: [{ data, o: layerOptions(o) }] }));
+}
+
+/** Draw maps on top of each other, the first at the bottom. The first sets the projection, rotation and extent. */
+export function overlay(...args) {
+  const last = args.at(-1);
+  const o = read("overlay", last && !Array.isArray(last) && !last.june ? args.pop() : {});
+  const maps = args.flat();
+  if (!maps.every((f) => f?.june?.spec?.layers)) {
+    throw new JuneError("june.overlay takes maps: const a = june.map(...), then june.overlay(a, b)");
+  }
+  if (maps.length < 2) throw new JuneError("june.overlay needs two or more maps");
+  const [first, ...rest] = maps.map((f) => f.june.spec.options);
+  const frame = { ...first };
+  const all = (key) => [first, ...rest].flatMap((q) => (q[key] == null ? [] : Array.isArray(q[key]) && q[key][0]?.type !== "Feature" ? q[key] : [q[key]]));
+  for (const key of ["base", "outline"]) frame[key] = all(key);
+  for (const key of ["inset", "north", "extent"]) frame[key] ??= rest.map((q) => q[key]).find((v) => v != null);
+  const layers = maps.flatMap((f) => f.june.spec.layers);
+  const { base, outline, inset, north, extent, rotate, scalebar, crs } = frame;
+  return render("map", o, (opts, shared) => ({ ...compose(layers, { base, outline, inset, north, extent, rotate, scalebar, crs }, shared), layers }));
+}
 
 /** Charts in one figure: multipanel(a, b) side by side, multipanel([a, b], [c]) with each array a row.
  *  Options come last and belong to the whole figure. */

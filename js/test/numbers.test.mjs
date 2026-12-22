@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { divRamp, ramp } from "../src/colour.mjs";
-import { barLimits, binCounts, binEdges, classBreaks, fitLine, gridEnds, kde, niceLimits, sigmaBreaks, spearman, spread } from "../src/numbers.mjs";
+import { barLimits, binCounts, binEdges, classBreaks, classEdges, fitLine, gridEnds, kde, niceLimits, sigmaBreaks, spearman, spread } from "../src/numbers.mjs";
 import PALETTES from "../src/palettes.mjs";
 
 const ref = JSON.parse(readFileSync(new URL("python-reference.json", import.meta.url)));
@@ -22,6 +22,7 @@ test("histogram bins", () => all(ref.bins, ([v, edges, counts]) => close(binEdge
   && close(binCounts(v, binEdges(v)), counts)));
 test("density curve", () => all(ref.kde, ([v, grid, want]) => close(kde(v, grid), want)));
 test("classes for number colours", () => all(ref.breaks, ([lo, hi, center, want]) => close(classBreaks([lo, hi], 7, center), want)));
+test("quantile and natural breaks", () => all(ref.methods, ([v, how, k, want]) => close(classEdges(v, how, k), want)));
 test("sigma classes", () => all(ref.sigma, ([v, center, want]) => close(sigmaBreaks(v, center), want)));
 test("fits", () => all(ref.fits, ([kind, xs, ys, want, points]) => {
   const fit = fitLine(kind, xs, ys);

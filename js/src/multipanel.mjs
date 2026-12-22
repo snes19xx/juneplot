@@ -161,6 +161,7 @@ function share(given, o) {
     const all = makeScale({ ...first, values: byScale.flatMap((p) => p.scale.values), classes: d3.max(byScale, (p) => p.scale.classes),
       breaks: byScale.map((p) => p.scale.breaks).find((b) => b), skip: byScale.some((p) => p.scale.skip),
       title: fixedTitle(o.legend_title) ?? first.title }, style_);
+    all.missing = byScale.some((p) => p.scale.missing);
     byScale.forEach((p) => redo(p, p.options, { scale: all }));
     scale = { kind: style_, scale: all };
   }

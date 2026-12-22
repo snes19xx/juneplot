@@ -17,6 +17,9 @@ export const OPTIONS = {
   dumbbell: ["x", "start", "end", "labels", ...COMMON],
   heatmap: ["x", "y", "value", "breaks", "classes", "center", "labels", "stat", "order", "yorder", "palette", "title", "xlabel",
     "ylabel", "unit", "legend", "legend_title", "width", "height", "format", "animate"],
+  map: [...GROUPS, "size", "base", "outline", "labels", "extent", "inset", "rotate", "north", "scalebar", "crs", "breaks", "classes", "center",
+    "order", "palette", "title", "unit", "legend", "legend_title", "width", "height", "format", "animate"],
+  overlay: ["title", "width", "height", "animate"],
   multipanel: [...TEXT, "legend", "legend_title", "letters", "width", "height", "animate"],
 };
 
@@ -138,7 +141,8 @@ export function limits(o, across, chart) {
 
 const ALIASES = { inlinekey: "inline", directlabels: "direct", box: "keybox", classes: "classbar", nestedcircles: "circles",
   colorbar: "colourbar", hairlinecolourbar: "colourbar", hairlinecolorbar: "colourbar", histogramlegend: "histogram",
-  polaritybar: "polarity", sigmaladder: "sigma" };
+  polaritybar: "polarity", sigmaladder: "sigma", graduatedlines: "lines", bivariatesquare: "bisquare",
+  square: "bisquare", bivariatediamond: "bidiamond", diamond: "bidiamond" };
 export const SMOOTH = ["colourbar", "ruler"];
 export const CLASSED = ["classbar", "ladder", ...SMOOTH, "histogram", "dotstrip", "wedge", "ledger"];
 export const DIVERGING = ["polarity", "sigma"];
@@ -156,7 +160,8 @@ export function legendOf(o, fallback, allowed) {
   if (k === "auto") return fallback;
   if (allowed.includes(k)) return k;
   if (DIVERGING.includes(k) && allowed.includes("classbar")) {
-    throw new JuneError(`legend: "${o.legend}" needs values around a centre: use june.heatmap with center:, for example center: 0`);
+    throw new JuneError(`legend: "${o.legend}" needs values around a centre, set with center: on june.heatmap or june.map, `
+      + "for example center: 0");
   }
   throw new JuneError(allowed.length ? `legend: "${o.legend}" doesn't fit this chart; use ${allowed.map((a) => `"${a}"`).join(", ")} or null`
     : `legend: "${o.legend}" has nothing to name: this chart has no groups (colour:)`);
