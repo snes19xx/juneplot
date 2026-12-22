@@ -838,6 +838,37 @@ SIDES = {"top": ("y", 1, ("upper right", "upper left")),
          "left": ("x", 0, ("upper left", "lower left"))}
 
 
+def _least_room(ax, w_px, h_px):
+    """For a map: the corner where a w x h px box has to move out of the axes the least, and how far, in px."""
+    fig = ax.figure
+    base = [a for a in ax.get_children() if a.get_gid() == "juneplot-base"]
+    for a in base:
+        a.set_gid(None)
+    mask = core.data_mask(fig, ax).copy()
+    for a in base:
+        a.set_gid("juneplot-base")
+    fig.canvas.draw()
+    p, bar = ax.get_position(), getattr(ax, "june_bar", None)
+    under = any(a is not ax and a is not bar and a.get_label() == "juneplot-legend" and a.get_position().y1 <= p.y0 for a in fig.axes)
+    for _, b, kind in core._elements(fig, fig.canvas.get_renderer()):
+        if kind == "box" and b.overlaps(ax.bbox):
+            mask[max(0, int(b.y0)):int(b.y1) + 1, max(0, int(b.x0)):int(b.x1) + 1] = True
+    c, b = _clear_pt() * fig.dpi / 72, ax.bbox
+    best = None
+    for corner in CORNERS[:2] if under else CORNERS:
+        x0 = b.x1 - 2 * c - w_px if "right" in corner else b.x0
+        rows = np.flatnonzero(mask[int(b.y0):int(b.y1), max(0, int(x0)):int(x0 + w_px + 2 * c) + 1].any(axis=1))
+        if not len(rows):
+            continue
+        need = h_px + 2 * c
+        extra = need - (b.height - rows[-1] if "upper" in corner else rows[0]) + 5
+        # the left is the scale bar's side, so a key goes there only when that saves most of its height
+        cost = extra + (0.7 * h_px if "left" in corner else 0)
+        if best is None or cost < best[2] - 1:
+            best = corner, extra, cost
+    return best
+
+
 def _corner(ax, w_px, h_px, corners=CORNERS):
     """Axes-fraction lower-left corner of a w x h px box in the first empty corner, with _clear_pt() of
     space between it and the data, the axes edge and any legend already placed. None if all are taken."""
@@ -883,10 +914,13 @@ def _room_for(ax, w_px, h_px):
         return spot
     fig = ax.figure
     c = _clear_pt() * fig.dpi / 72
+    least = None
     if ax.get_label() == "june-map":
+        least = _least_room(ax, w_px, h_px)
         _stop_at_view(ax)
-    for side in ("top", "right", "left", "bottom"):
+    for side in (("top" if "upper" in least[0] else "bottom",) if least else ("top", "right", "left", "bottom")):
         axis_name, i, corners = SIDES[side]
+        corners = (least[0],) if least else corners
         axis = ax.xaxis if axis_name == "x" else ax.yaxis
         get, set_ = (ax.get_xlim, ax.set_xlim) if axis_name == "x" else (ax.get_ylim, ax.set_ylim)
         lim = builtins.list(get())
@@ -898,7 +932,7 @@ def _room_for(ax, w_px, h_px):
         ends = sorted(spine.get_bounds() or saved[0])  # excludes earlier bands
         _freeze_ticks(axis, lim)
         if axis_name == "y":
-            band = (h_px + 3 * c) / fig.dpi
+            band = max(least[1], 1) / fig.dpi if least else (h_px + 3 * c) / fig.dpi
             step = (lim[1] - lim[0]) * band * fig.dpi / ax.bbox.height
             _taller(fig, ax, band)
         else:
@@ -917,11 +951,18 @@ def _room_for(ax, w_px, h_px):
             spine.set_bounds(*ends)
             _cut_grid(ax, axis_name, *ends)
             leg = ax.get_legend()
-            if side == "top" and hasattr(leg, "june_box"):
+            up = band * fig.dpi / ax.bbox.height if side == "bottom" else 0
+            if up:
+                # the map moved up in its axes, and what was placed on it goes with it
+                for a in fig.axes:
+                    q = a.get_position()
+                    if a is not ax and q.y0 < ax.get_position().y1:
+                        a.set_position([q.x0, q.y0 + band / fig.get_figheight(), q.width, q.height])
+            if side in ("top", "bottom") and hasattr(leg, "june_box"):
                 # keep a legend placed earlier where it was
                 x, y, w, h = leg.june_box
                 r = 1 - band * fig.dpi / ax.bbox.height
-                leg.june_box = (x, y * r, w, h * r)
+                leg.june_box = (x, y * r + up, w, h * r)
                 leg.set_bbox_to_anchor(leg.june_box, ax.transAxes)
             return spot
         _restore(fig, ax, set_, axis, saved)
@@ -1802,11 +1843,10 @@ def _bars(ax, o, pos, vals, w, colour, errs, base=None, cap=0, mark="bar"):
     else:
         ax.barh(pos, vals, height=w, color=colour, left=base, zorder=2)
     if errs is not None:
-        # caps span 40 % of the bar (20 % beside a dot), within limits that stay readable
-        size = min(12.0, max(3.0, (0.2 if mark == "dot" else 0.4) * w * cap))
+        size = min(3.0, max(1.5, 0.12 * w * cap))  # half a cap, in points
         spread = dict(yerr=errs) if o == "v" else dict(xerr=errs)
-        bars = ax.errorbar(*xy, **spread, fmt="none", ecolor=_ink(), elinewidth=1.2, capsize=size,
-                           capthick=1.2, zorder=3)
+        bars = ax.errorbar(*xy, **spread, fmt="none", ecolor=_ink(), elinewidth=0.8, capsize=size,
+                           capthick=0.8, zorder=3)
         # a cap that lands on the axis limit is drawn whole, not cut in half
         for part in (*bars.lines[1], *bars.lines[2]):
             part.set_clip_on(False)

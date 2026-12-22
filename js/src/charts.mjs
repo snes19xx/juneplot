@@ -160,10 +160,10 @@ function categorical(mark, data, o) {
         }
         if (!b.err) return;
         const [p, q] = [at(b.at, b.v - b.err), at(b.at, b.v + b.err)];
-        const cap = Math.min(12, Math.max(3, (mark === "dot" ? 0.2 : 0.4) * b.wide * perCat));
+        const cap = Math.min(3, Math.max(1.5, 0.12 * b.wide * perCat));
         const d = across ? `M${p}H${q[0]}M${p[0]},${py - cap}v${2 * cap}M${q[0]},${py - cap}v${2 * cap}`
           : `M${p}V${q[1]}M${px - cap},${p[1]}h${2 * cap}M${px - cap},${q[1]}h${2 * cap}`;
-        const err = stroke(g, d, style.ink, 1.2);
+        const err = stroke(g, d, style.ink, 0.8);
         if (mark === "dot") err.lower();
         move.grow(err, "", px, py, delay + (mark === "dot" ? 0.2 : 0.45), 0.5);
       });

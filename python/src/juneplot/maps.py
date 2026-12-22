@@ -740,6 +740,7 @@ def scale_bar(f, style):
     metres = (ax.get_xlim()[1] - ax.get_xlim()[0]) * f.map["metre"]
     cax = _cax(fig, x, y, need, tall)
     _scale(cax, style, left, ax.get_position().width * fw * length / metres, length, label, fs)
+    ax.june_bar = cax
     f.map["drawn"] = dict(ax=cax, left=left, style=style, per=_per_metre(f))
 
 

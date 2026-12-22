@@ -345,3 +345,18 @@ def test_a_world_map_has_a_globe_and_no_scale_bar(crs, name):
 
 def test_part_of_the_world_has_no_globe(cells):
     assert not [c for c in june.map(cells, colour="n").ax.collections if c.get_gid() == "juneplot-base"]
+
+
+def test_a_key_moves_into_the_corner_that_needs_least_room(cells):
+    # a notch at the lower right, too small for the key
+    notched = cells[~((cells.n % 6 > 3) & (cells.n < 6))]
+    f = june.map(notched, colour=["n", "m"], scalebar=False)
+    _clean(f)
+    f.fig.canvas.draw()
+    key = f.fig.axes[-1].bbox
+    (x0, y0), (x1, y1) = f.ax.transData.transform([(X, Y), (X + 6 * CELL, Y + 4 * CELL)])
+    assert (key.x0 + key.x1) / 2 > (x0 + x1) / 2 and key.y1 < y0 + (y1 - y0) / 4 + 1
+    assert f.ax.bbox.y1 - y1 < 0.3 * key.height  # no strip above the map
+    f = june.map(notched, colour=["n", "m"], size="n", title="Two keys and a bar")
+    _clean(f)
+    assert _bar_is_true(f)

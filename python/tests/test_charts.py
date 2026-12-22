@@ -852,3 +852,10 @@ def test_a_chart_keeps_the_style_already_set():
     before = dict(mpl.rcParams)
     june.bar(pd.DataFrame({"k": list("ab"), "v": [1, 2]}), x="k", y="v")
     assert dict(mpl.rcParams) == before
+
+
+def test_error_caps_stay_small():
+    d = pd.DataFrame({"k": list("ab"), "v": [10.0, 12.0], "e": [2.0, 3.0]})
+    for width in ("full", "half"):
+        caps = [c for c in june.bar(d, x="k", y="v", error="e", width=width).ax.lines if c.get_marker() in ("_", "|")]
+        assert caps and all(c.get_markersize() <= 6 and c.get_markeredgewidth() < 1 for c in caps)
