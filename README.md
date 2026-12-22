@@ -67,17 +67,17 @@ b = june.histogram(df, x="mass")
 june.multipanel(a, b, title="Penguins")
 ```
 
-`june.save` checks the layout first and does not write a figure with overlapping text. Maps are made with matplotlib and
-geopandas, using the palettes and map functions:
+`june.save` checks the layout first and does not write a figure with overlapping text.
+
+Maps are drawn with `map` from a GeoDataFrame or a file, and need `pip install "juneplot[maps]"`:
 
 ```python
-cm, norm = june.classed("varsity", [0, 10, 20, 30, 40, 50, 70])    # one colour per class
-fig, ax = june.map_figure(gdf.total_bounds, width_in=7.2)          # gdf: a GeoDataFrame in a projected CRS
-gdf.plot(ax=ax, column="rate", cmap=cm, norm=norm, edgecolor="white", linewidth=0.3)
-ax.set_title("Non-white births, 1979")
-june.class_bar(fig, [0.05, 0.08, 0.4, 0.04], cm, norm, "Per cent of births")
-june.save(fig, "births.png")
+june.map("tracts.gpkg", colour="income",
+         title="Median income",
+         unit="$")
 ```
+
+`overlay` draws maps on top of each other.
 
 ## Command line
 
@@ -127,6 +127,8 @@ const rows = await d3.csv("chicks.csv", d3.autoType);
 const chart = june.bar(rows, {x: "colony", y: "mass", error: "sd", title: "Chick mass by colony", unit: "kg", animate: true});
 document.body.append(chart);
 ```
+
+Maps are drawn from GeoJSON: `june.map(await d3.json("tracts.geojson"), {colour: "income"})`.
 
 Charts are returned as SVG nodes. `animate: true` animates a chart when it is scrolled into view. For pages without
 modules, `dist/june.js` includes d3 and defines a global `june`.

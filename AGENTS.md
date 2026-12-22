@@ -15,9 +15,8 @@ or `npm install juneplot d3`. The documentation is `docs/index.html`.
 - Several charts in one figure: `june.multipanel(a, b)`, or `june.multipanel([a, b], [c])` with a list for each row.
 - d3: `import * as june from "juneplot"`. Same functions and options, passed as an object:
   `june.bar(rows, {x: "colony", y: "mass", error: "sd"})`. `animate: true` is only in d3.
-- For a figure the `june` charts don't make yet (maps), build it with matplotlib and the lower-level functions
-  (`june.classed`, `june.class_bar`, `june.scalebar`, `june.north_arrow`, `june.map_figure`) and save it with
-  `june.save(fig, "name.png")`, which checks it the same way.
+- Maps: `june.map(gdf, colour="rate", title="...", unit="%")`, for polygons, points, lines and rasters. `june.overlay(a, b)` puts one
+  on another. Use matplotlib with `june.classed`, `june.map_figure` and `june.save(fig, "name.png")` only for what these can't draw.
 - Save PNG at 600 dpi. Do not add a PDF copy.
 
 ## Rules

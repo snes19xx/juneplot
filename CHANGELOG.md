@@ -6,7 +6,8 @@ Python:
 
 - Add chart functions: `bar`, `dot`, `line`, `scatter`, `histogram`, `box`, `raincloud`, `dumbbell` and `heatmap`.
 - Add `multipanel` for figures with several charts.
-- Add fifteen legend styles, fitted lines, and `june.list` to list the options.
+- Add `map` for polygons, points, lines and rasters, and `overlay` to combine maps.
+- Add eighteen legend styles, fitted lines, and `june.list` to list the options.
 - `save` can be called without a figure, to save the most recent chart.
 - Fix false layout warnings with matplotlib layout engines.
 - Fix scale bars and north arrows being cut off outside the map.
@@ -17,6 +18,7 @@ d3:
 - **Changed:** `import ... from "juneplot"` now loads new chart functions with the same names and options as in Python.
   The functions of 0.1 have moved to `juneplot/charts`.
 - Add `animate`, `check` and `save`.
+- Add `map` and `overlay` for GeoJSON.
 
 Documentation:
 

@@ -19,6 +19,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -40,7 +41,7 @@ from to_d3 import inline, to_d3  # noqa: E402
 
 IMG = DOCS / "img"
 VERSION = june.__version__.split(".dev")[0]
-SNIPPETS = {**X.CHARTS, **X.LEGENDS, **X.MULTI, **X.PAPERS}
+SNIPPETS = {**X.CHARTS, **X.LEGENDS, **X.MULTI, **X.MAPS, **X.PAPERS}
 # an example that goes on from another one's charts
 AFTER = {"multi_rows": "multi_row", "multi_stacked": "multi_legend"}
 SHARED = ("order", "palette", "title", "xlabel", "ylabel", "unit", "xunit", "yunit", "legend", "legend_title", "width", "height", "xlim",
@@ -138,9 +139,10 @@ def figure(name, caption, cls=""):
     with Image.open(IMG / f"{name}.png") as im:
         w, tall = im.size
     alt = esc(re.sub(r"[`*]", "", caption))
-    return (f'<figure class="{cls}"><img class="py" src="img/{name}.png" width="{w}" height="{tall}" alt="{alt}" loading="lazy">'
-            f'<div class="js live" data-name="{name}" style="aspect-ratio:{w}/{tall}"></div>'
-            f'<figcaption><span>{md(caption)}</span><button class="replay js" type="button">Replay</button></figcaption></figure>')
+    live = (f'<div class="js live" data-name="{name}" style="aspect-ratio:{w}/{tall}"></div>', '<button class="replay js" type="button">Replay</button>')
+    drawn, again = live if name in SNIPPETS else ("", "")
+    return (f'<figure class="{cls}"><img class="py" src="img/{name}.png" width="{w}" height="{tall}" alt="{alt}" loading="lazy">{drawn}'
+            f'<figcaption><span>{md(caption)}</span>{again}</figcaption></figure>')
 
 
 def example(name, caption):
@@ -166,6 +168,7 @@ def draw_examples():
     june.use(fonts=Path.home() / ".local/share/fonts")
     NS["june"] = june
     NS.update(X.make_data())
+    NS.update(X.make_maps())
     for name, source in SNIPPETS.items():
         if name != "quickstart" and not name.startswith("paper_"):
             june.use()
@@ -176,6 +179,11 @@ def draw_examples():
             with Image.open(IMG / f"{name}.png") as im:
                 im.resize((520, round(520 * im.height / im.width)), Image.LANCZOS).save(IMG / f"tile_{name}.png", optimize=True)
     june.use()
+    with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+        X.make_raster("temperature.tif")
+        run(X.RASTER)
+        june.save(IMG / "map_raster.png", dpi=220)
+        plt.close("all")
     for what in ("charts", "legends", "fits", "papers", "errors"):
         OUT[what] = run(f'june.list("{what}")')
     OUT["said"] = run(X.ERRORS).splitlines()
@@ -208,7 +216,7 @@ D3_ERRORS = [(code, code) for code in [
 ]]
 
 TILES = {"bar": "bar_grouped", "dot": "dot", "line": "line", "scatter": "scatter_fit", "histogram": "histogram_kde", "box": "box",
-         "raincloud": "raincloud", "dumbbell": "dumbbell", "heatmap": "heatmap", "multipanel": "multi_rows"}
+         "raincloud": "raincloud", "dumbbell": "dumbbell", "heatmap": "heatmap", "map": "map_rotated", "multipanel": "multi_rows"}
 
 
 def catalogue(what):
@@ -229,11 +237,11 @@ def link_button(href, label, icon, wash):
 
 
 def sec_start():
-    tiles = "".join(f'<a class="tile" href="#{"c-" if k != "multipanel" else ""}{k}"><img src="img/tile_{v}.png" alt="" loading="lazy">'
+    tiles = "".join(f'<a class="tile" href="#{"" if k in ("map", "multipanel") else "c-"}{k}"><img src="img/tile_{v}.png" alt="" loading="lazy">'
                     f"<span>{k}</span></a>" for k, v in TILES.items())
     return "".join([
         '<header class="top"><h1>juneplot</h1>',
-        p("juneplot is a wrapper for matplotlib and d3 for making publication-quality charts. It sets the fonts, colours, grid, legends and "
+        p("juneplot is a wrapper for matplotlib and d3 for making publication-quality charts and maps. It sets the fonts, colours, grid, legends and "
           "number formats, and checks for overlapping text before saving a figure.", cls="lead"),
         f'<div class="links">{link_button("https://github.com/snes19xx/juneplot", "View on GitHub", BUTTON_GITHUB, "navy")}'
         f'{link_button("#cite", "Cite", BUTTON_CITE, "green")}</div>', "</header>",
@@ -242,8 +250,8 @@ def sec_start():
         d3('import * as june from "juneplot";\n\nconst chart = ' + to_d3(SNIPPETS["quickstart"]).split("june.use();\n")[1]
            .split("\njune.save")[0] + "\n\ndocument.body.append(chart);"),
         figure("quickstart", "Mean chick mass by colony. Error bars show one standard deviation."),
-        only("py", p("The examples on this page use made-up data, loaded as pandas DataFrames.", cls="secondary")),
-        only("js", p("The examples on this page use made-up data, loaded as arrays of objects.", cls="secondary")),
+        only("py", p("The examples on this page use made-up data, loaded as pandas DataFrames and, for maps, GeoDataFrames.", cls="secondary")),
+        only("js", p("The examples on this page use made-up data, loaded as arrays of objects and, for maps, GeoJSON.", cls="secondary")),
         h(2, "gallery", "Charts"), f'<div class="tiles">{tiles}</div>',
     ])
 
@@ -252,7 +260,8 @@ def sec_install():
     return "".join([
         h(2, "install", "Installation"),
         only("py", p("Requires Python 3.10 or newer. matplotlib, numpy and pandas are installed as dependencies."),
-             shell("pip install juneplot")),
+             shell("pip install juneplot"),
+             p("Maps also need geopandas and rasterio:"), shell("pip install \"juneplot[maps]\"")),
         only("js", p("Requires d3 version 7. The package is an ES module and can be used with a bundler or an import map."),
              shell("npm install juneplot d3"),
              p("For pages that don't use modules, `dist/june.js` includes d3 and defines a global `june` object:"),
@@ -313,16 +322,17 @@ def api(name, summary, rows, sign=True):
 
 def signature(name):
     params = inspect.signature(getattr(june, name)).parameters.values()
-    own = [q for q in params if q.name not in SHARED and q.name not in ("base", "fonts_dir", "colors")]
+    own = [q for q in params if q.name not in SHARED and (name != "use" or q.name not in ("base", "fonts_dir", "colors"))]
     more = any(q.name in SHARED for q in params)
     first = [q.name for q in own if q.default is q.empty and q.kind is not q.VAR_POSITIONAL]
     rest = [q for q in own if q.default is not q.empty]
-    if name == "multipanel":
-        py, js = "june.multipanel(*charts, ...)", "june.multipanel(...charts, {...})"
+    if name in ("multipanel", "overlay"):
+        many = "charts" if name == "multipanel" else "maps"
+        py, js = f"june.{name}(*{many}, ...)", f"june.{name}(...{many}, {{...}})"
     else:
         py = f"june.{name}({', '.join(first + [f'{q.name}={q.default!r}'.replace(chr(39), chr(34)) for q in rest] + (['...'] if more else []))})"
         named = [f for f in first if f != "data"] + [inline(f"{q.name}={q.default!r}") for q in rest]
-        rows = "rows, " if "data" in first else ""
+        rows = ("geojson, " if name == "map" else "rows, ") if "data" in first else ""
         js = f"june.{name}({rows}{{{', '.join(named + (['...'] if more else []) )}}})".replace("'", '"')
     return f'<div class="sign"><code class="py">{esc(py)}</code><code class="js">{esc(js)}</code></div>'
 
@@ -422,7 +432,7 @@ def sec_charts():
                          "Spearman correlations.", [
             ("x, y", "Numeric columns."),
             ("colour", "Column for the point colours. Categories are coloured by group. Numbers are coloured by class."),
-            ("breaks", "Class edges for a numeric `colour` column."),
+            ("breaks", 'Classes for a numeric `colour` column: a list of class edges, `"quantiles"` or `"jenks"`.'),
             ("size", "Numeric column for the point size."),
             ("fit", 'Fitted line with a 95% confidence band: `"linear"`, `"exponential"` (requires y above zero) or `"logistic"` (requires y with '
                     "exactly two values)."),
@@ -462,10 +472,65 @@ def sec_charts():
             ("x, y", "Columns for the horizontal and vertical categories."), ("value", "Numeric column for the cell colour."),
             ("center", "Centre value for a diverging palette, such as `0`. Without it, a sequential palette is used."),
             ("classes", "Number of colour classes, from 5 to 9. Default 7. The actual number can differ, because class edges are rounded."),
-            ("breaks", "List of class edges. Replaces `classes`."),
+            ("breaks", 'List of class edges, `"quantiles"` or `"jenks"`.'),
             ("labels", "If `True`, prints the value in each cell. Default `False`."),
             ("order, yorder", "Order of the horizontal and vertical categories.")], [
             ("heatmap", "Heatmap with a sequential palette."), ("heatmap_div", "Heatmap with a diverging palette centred on zero.")]),
+    ])
+
+
+def sec_maps():
+    return "".join([
+        h(2, "map", "Maps"),
+        signature("map"),
+        only("py", p("Draws polygons, points, lines or a raster. The data is a GeoDataFrame or the path of a file. What is drawn depends on the "
+                     "geometry type.")),
+        only("js", p("Draws polygons, points or lines from GeoJSON, for example the result of `d3.json`. What is drawn depends on the geometry type. "
+                     "Coordinates must be longitude and latitude. Rasters are only supported in Python.")),
+        options([
+            ("colour", "Column for the colour. Categories are coloured by group and numbers by class. A list of two numeric columns draws a bivariate "
+                       "map."),
+            ("size", "Numeric column for the size of circles or the width of lines. For polygons, circles are drawn at their centres."),
+            ("base", "List of layers to draw in grey below the data."),
+            ("outline", "Layer whose outer boundary is drawn on top of the data."),
+            ("labels", "Column with names to print on the map. Names that don't fit are left out."),
+            ("extent", "Area to show: a layer, or a list with the west, south, east and north limits in the coordinates of the data."),
+            ("inset", "Layer for a small overview map. The area of the main map is marked on it."),
+            ("rotate", "Rotation in degrees, anticlockwise. Default 0."),
+            ("north", 'North arrow: `"arrow"`, `"half_dart"`, `"tilted_dart"`, `"paper_plane"`, `"star"`, `"meridian"` or `False`. By default, an arrow '
+                      "is only added to rotated maps."),
+            ("scalebar", 'Scale bar: `"alternating"` (default), `"hairline"`, `"double"` (kilometres and miles) or `False`. World maps are drawn without '
+                         "one."),
+            ("classes", "Number of colour classes. Default 6. The actual number can differ, because class edges are rounded."),
+            ("breaks", 'List of class edges, `"quantiles"` or `"jenks"`. The default is rounded classes of equal width.'),
+            ("center", "Centre value for a diverging palette, such as `0`.")]),
+        only("py", p("`crs` sets the projection. By default, projected data keep their projection. Longitude and latitude are converted to the local UTM "
+                     "zone, to an equal-area projection for larger areas, and to Equal Earth for world maps.")),
+        only("js", p("`crs` takes a d3 projection. By default, a transverse Mercator projection centred on the data is used, an equal-area projection for "
+                     "larger areas, and Equal Earth for world maps.")),
+        p("Shapes with missing values are drawn in grey and listed as “No data” in the legend."),
+        h(3, "map-polygons", "Polygons"),
+        example("map_polygons", "Numeric column with six colour classes."),
+        example("map_rotated", "Rotated map with an outline."),
+        example("map_categories", "Categorical column."),
+        example("map_center", "Diverging palette centred on zero."),
+        example("map_two", "Two numeric columns. Each is divided into three classes with the same number of polygons."),
+        h(3, "map-points", "Points and lines"),
+        example("map_points", "Points coloured by category and sized by value, over a grey base layer."),
+        example("map_circles", "Circles at the centres of polygons."),
+        example("map_lines", "Lines coloured by category, with their width set by value."),
+        h(3, "map-places", "Labels, extent and inset"),
+        example("map_labels", "Labels from a column, and classes with equal numbers of provinces."),
+        example("map_extent", "Part of the city, with an inset map."),
+        only("py", h(3, "map-raster", "Rasters"),
+             p("Rasters are read with rasterio. Cells without data are left blank."),
+             python(X.RASTER), figure("map_raster", "Raster with a continuous colour scale.", "still")),
+        h(3, "overlay", "Overlay"),
+        signature("overlay"),
+        p("Draws two or more maps on top of each other, with the first at the bottom. The first map sets the projection, rotation and extent."),
+        example("map_overlay", "Points over a map of polygons."),
+        p("Maps can also be combined with `june.multipanel`, with other maps or with charts."),
+        example("map_panels", "Two maps in one figure."),
     ])
 
 
@@ -480,7 +545,10 @@ def sec_legends():
                             ("wedge", "Classes drawn as bars of increasing height."), ("ledger", "Table of class ranges and counts, beside the chart.")]),
         ("Diverging colour", [("polarity", "Class bar with a line at the centre value and labels for lower and higher."),
                               ("sigma", "Vertical bar labelled in standard deviations from the centre value.")]),
-        ("Point size", [("circles", "Nested circles for three sizes. Default for `size`.")])]
+        ("Two variables", [("bisquare", "Square of 3 by 3 classes. Default for maps with two `colour` columns."),
+                           ("bidiamond", "The same square turned by 45 degrees.")]),
+        ("Size", [("circles", "Nested circles for three sizes. Default for `size`."),
+                  ("lines", "Line widths for three values. Default for `size` on a map of lines.")])]
     captions = {
         "inline": "Inline legend.", "direct": "Direct labels.", "keybox": "Key box, placed above the bars because no corner was empty.",
         "plate": "Plate legend in an empty corner.", "ladder": "Ladder legend.", "colourbar": "Continuous colour bar.",
@@ -494,7 +562,7 @@ def sec_legends():
            p("`keybox`, `plate` and `circles` are placed in an empty corner of the chart. If no corner is empty, the figure is made taller and the "
              "legend is placed above the data."),
            p("`colourbar` and `ruler` change the chart to a continuous colour scale and cannot be combined with `breaks`. `polarity` and `sigma` "
-             "are for heatmaps with `center`.")]
+             "are for heatmaps and maps with `center`.")]
     for _, items in kinds:
         for k, _ in items:
             if f"legend_{k}" in SNIPPETS:
@@ -528,7 +596,7 @@ def sec_multipanel():
         example("multi_scale", "Two heatmaps with a shared colour scale."),
         p("In narrow panels, long titles and category names are wrapped. Category names that still don't fit are rotated by 45 degrees, and some "
           "number labels are left out."),
-        only("py", p("In a notebook, charts that are combined in the same cell are only shown as part of the multipanel figure.")),
+        only("py", p("In a notebook, charts and maps that are combined in the same cell are only shown as part of the combined figure.")),
     ])
 
 
@@ -656,7 +724,7 @@ def sec_python():
                   ("north_arrow", "Adds a north arrow. Five styles are available.")]),
         ("Layout", [("check", "Returns the layout problems of a figure."), ("data_mask", "Returns a boolean image of the area covered by data.")])]
     out = [h(2, "matplotlib", "Matplotlib functions"),
-           p("These functions work on any matplotlib figure and can be used for charts and maps that juneplot does not have a function for.")]
+           p("These functions work on any matplotlib figure and can be used for figures that juneplot does not have a function for.")]
     for group, items in groups:
         out.append(h(3, f"m-{group.lower()}", group))
         out.append(options([(f"june.{n}", text) for n, text in items]))
@@ -686,6 +754,8 @@ def sec_cite():
         '<a href="https://doi.org/10.5281/zenodo.25210710">https://doi.org/10.5281/zenodo.25210710</a></p>',
         p("The code is released under the MIT licence. The palettes and documentation are released under CC BY 4.0. The fonts are distributed under "
           "their own licences."),
+        p("The example maps use neighbourhood boundaries and cycling routes from City of Toronto Open Data, and province boundaries from Natural "
+          "Earth. Contains information licensed under the Open Government Licence – Toronto."),
     ])
 
 
@@ -698,14 +768,14 @@ def font(family, path, slant="normal"):
 
 
 def navigation():
-    one_language = {"animation": "js", "matplotlib": "py", "command-line": "py", "issues": "py"}
+    one_language = {"map-raster": "py", "animation": "js", "matplotlib": "py", "command-line": "py", "issues": "py"}
     out = []
     parent = ""
     for level, id_, title in NAV:
         if level > 3:
             continue
         parent = id_ if level == 2 else parent
-        out.append(f'<li class="n{level} {one_language.get(parent, "")}"><a href="#{id_}">{esc(title)}</a></li>')
+        out.append(f'<li class="n{level} {one_language.get(id_, one_language.get(parent, ""))}"><a href="#{id_}">{esc(title)}</a></li>')
     return "".join(out)
 
 
@@ -751,7 +821,7 @@ const AFTER = {json.dumps(AFTER)};
 
 def main():
     draw_examples()
-    body = "".join([sec_start(), sec_install(), sec_grammar(), sec_setup(), sec_options(), sec_charts(), sec_legends(), sec_multipanel(),
+    body = "".join([sec_start(), sec_install(), sec_grammar(), sec_setup(), sec_options(), sec_charts(), sec_maps(), sec_legends(), sec_multipanel(),
                     sec_animation(), sec_saving(), sec_errors(), sec_palettes(), sec_python(), sec_cite()])
     out = DOCS / "index.html"
     out.write_text(page(body))

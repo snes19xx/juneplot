@@ -1,6 +1,8 @@
 """Made-up data and example snippets for the reference page; build.py runs each snippet as shown and
 saves it with june.save, so every figure on the page passed the layout check."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -541,6 +543,126 @@ june.multipanel(morning, afternoon,
                 title="Coffee orders")
 ''',
 }
+
+MAPS = {
+    "map_polygons": '''
+june.map(neighbourhoods, colour="trees",
+         title="Tree cover by neighbourhood",
+         legend_title="Tree cover (per cent)")
+''',
+    "map_rotated": '''
+june.map(neighbourhoods, colour="trees",
+         rotate=-18,
+         outline=neighbourhoods,
+         title="Tree cover by neighbourhood",
+         legend_title="Tree cover (per cent)")
+''',
+    "map_categories": '''
+june.map(neighbourhoods, colour="bird",
+         rotate=-18,
+         title="Most common backyard bird",
+         legend_title="Bird")
+''',
+    "map_points": '''
+june.map(nests, colour="species",
+         size="chicks",
+         base=[neighbourhoods],
+         rotate=-18,
+         title="Nests by species and number of chicks",
+         legend_title="Species")
+''',
+    "map_lines": '''
+june.map(routes, colour="kind",
+         size="riders",
+         base=[neighbourhoods],
+         rotate=-18,
+         title="Riders on cycling routes")
+''',
+    "map_circles": '''
+june.map(neighbourhoods, size="raccoons",
+         rotate=-18,
+         title="Raccoon sightings")
+''',
+    "map_two": '''
+june.map(neighbourhoods, colour=["trees", "raccoons"],
+         rotate=-18,
+         title="Tree cover and raccoon sightings",
+         legend_title=["Trees", "Raccoons"])
+''',
+    "map_center": '''
+june.map(neighbourhoods, colour="change",
+         center=0,
+         rotate=-18,
+         legend="polarity",
+         title="Change in tree cover since 2010",
+         legend_title="Change (percentage points)")
+''',
+    "map_labels": '''
+june.map(provinces, colour="moose",
+         labels="name",
+         breaks="quantiles",
+         title="Moose population by province")
+''',
+    "map_extent": '''
+june.map(neighbourhoods, colour="trees",
+         extent=[-79.48, 43.63, -79.32, 43.71],
+         labels="name",
+         inset=neighbourhoods,
+         title="Tree cover downtown",
+         legend_title="Tree cover (per cent)")
+''',
+    "map_overlay": '''
+a = june.map(neighbourhoods, colour="trees",
+             rotate=-18,
+             legend_title="Tree cover (per cent)")
+b = june.map(nests, size="chicks")
+
+june.overlay(a, b,
+             title="Nests and tree cover")
+''',
+    "map_panels": '''
+trees = june.map(neighbourhoods, colour="trees",
+                 rotate=-18,
+                 title="Tree cover")
+change = june.map(neighbourhoods, colour="change",
+                  center=0,
+                  rotate=-18,
+                  title="Change since 2010")
+
+june.multipanel(trees, change,
+                letters=True)
+''',
+}
+
+# only in Python
+RASTER = '''
+june.map("temperature.tif",
+         rotate=-18,
+         outline=neighbourhoods,
+         legend="colourbar",
+         title="Surface temperature",
+         unit="°C")
+'''
+
+
+def make_maps():
+    """The map layers in maps/: real boundaries and cycling routes, with made-up values."""
+    import geopandas as gpd
+    folder = Path(__file__).resolve().parent / "maps"
+    return {f.stem: gpd.read_file(f) for f in sorted(folder.glob("*.geojson"))}
+
+
+def make_raster(path):
+    """A made-up temperature field over Toronto."""
+    import rasterio
+    h, w = 300, 480
+    y, x = np.mgrid[0:1:h * 1j, 0:1:w * 1j]
+    z = 27 + 6 * np.exp(-((x - 0.45) ** 2 + (y - 0.55) ** 2) / 0.05) + 3 * np.sin(5 * x + 2 * y) + 4 * (1 - y)
+    z += np.random.default_rng(5).normal(0, 0.35, z.shape)
+    with rasterio.open(path, "w", driver="GTiff", height=h, width=w, count=1, dtype="float32", crs=4326,
+                       transform=rasterio.transform.from_bounds(-79.65, 43.57, -79.10, 43.87, w, h)) as out:
+        out.write(z.astype("float32"), 1)
+
 
 PAPER_LINE = '''
 june.line(orcas, x="year", y="whales",
