@@ -303,7 +303,10 @@ function layer(list, o, i, projection, shared) {
         list.forEach((f, k) => {
           const el = g.append("path").attr("d", path(f)).attr("stroke-linejoin", "round").attr("stroke-linecap", "round");
           if (kind === "Polygon") {
-            el.attr("fill", circles ? grey(0.07) : fill[k]).attr("stroke", style.paper).attr("stroke-width", list.length < 800 ? 0.3 : 0.12);
+            el.attr("fill", circles ? grey(0.07) : fill[k]).attr("stroke", style.paper);
+            // browsers draw a line thinner than a pixel in steps, so a pixel at half strength stands in for a hairline
+            if (list.length < 800) el.attr("stroke-width", 0.75).attr("stroke-opacity", 0.5);
+            else el.attr("stroke-width", 0.12);
             move.fade(el, circles ? 0 : wait(sx(centres[k][0])), 0, 0, 0.5);
           } else {
             el.attr("fill", "none").attr("stroke", fill[k]).attr("stroke-width", !size ? 1 : Number.isNaN(sizes[k]) ? 0.2 : wide(sizes[k]));
