@@ -17,6 +17,7 @@ import inspect
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -180,7 +181,7 @@ def draw_examples():
                 im.resize((520, round(520 * im.height / im.width)), Image.LANCZOS).save(IMG / f"tile_{name}.png", optimize=True)
     june.use()
     with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
-        X.make_raster("temperature.tif")
+        shutil.copy(X.FOLDER / "elevation.tif", folder)
         run(X.RASTER)
         june.save(IMG / "map_raster.png", dpi=220)
         plt.close("all")
@@ -250,8 +251,8 @@ def sec_start():
         d3('import * as june from "juneplot";\n\nconst chart = ' + to_d3(SNIPPETS["quickstart"]).split("june.use();\n")[1]
            .split("\njune.save")[0] + "\n\ndocument.body.append(chart);"),
         figure("quickstart", "Mean chick mass by colony. Error bars show one standard deviation."),
-        only("py", p("The examples on this page use made-up data, loaded as pandas DataFrames and, for maps, GeoDataFrames.", cls="secondary")),
-        only("js", p("The examples on this page use made-up data, loaded as arrays of objects and, for maps, GeoJSON.", cls="secondary")),
+        only("py", p("The chart examples on this page use made-up data, loaded as pandas DataFrames. The maps show real data, loaded as GeoDataFrames.", cls="secondary")),
+        only("js", p("The chart examples on this page use made-up data, loaded as arrays of objects. The maps show real data, loaded as GeoJSON.", cls="secondary")),
         h(2, "gallery", "Charts"), f'<div class="tiles">{tiles}</div>',
     ])
 
@@ -499,8 +500,8 @@ def sec_maps():
             ("rotate", "Rotation in degrees, anticlockwise. Default 0."),
             ("north", 'North arrow: `"arrow"`, `"half_dart"`, `"tilted_dart"`, `"paper_plane"`, `"star"`, `"meridian"` or `False`. By default, an arrow '
                       "is only added to rotated maps."),
-            ("scalebar", 'Scale bar: `"alternating"` (default), `"hairline"`, `"double"` (kilometres and miles) or `False`. World maps are drawn without '
-                         "one."),
+            ("scalebar", 'Scale bar: `"alternating"`, `"hairline"`, `"double"` (kilometres and miles), `"plain"` or `False`. The default is '
+                         '`"alternating"`, or `"plain"` for maps narrower than 4 inches. World maps are drawn without one.'),
             ("classes", "Number of colour classes. Default 6. The actual number can differ, because class edges are rounded."),
             ("breaks", 'List of class edges, `"quantiles"` or `"jenks"`. The default is rounded classes of equal width.'),
             ("center", "Centre value for a diverging palette, such as `0`.")]),
@@ -513,24 +514,34 @@ def sec_maps():
         example("map_polygons", "Numeric column with six colour classes."),
         example("map_rotated", "Rotated map with an outline."),
         example("map_categories", "Categorical column."),
-        example("map_center", "Diverging palette centred on zero."),
+        example("map_center", "Diverging palette centred on zero, with a list of class edges."),
         example("map_two", "Two numeric columns. Each is divided into three classes with the same number of polygons."),
         h(3, "map-points", "Points and lines"),
-        example("map_points", "Points coloured by category and sized by value, over a grey base layer."),
+        p("A base layer is shown whole when the data spread across at least half of its width and height. Otherwise the map is cropped to the "
+          "data."),
+        example("map_points", "Points coloured by category and sized by population in millions, over a base layer."),
+        example("map_depth", "Points coloured by a numeric column."),
         example("map_circles", "Circles at the centres of polygons."),
-        example("map_lines", "Lines coloured by category, with their width set by value."),
+        example("map_lines", "Lines coloured by category. Their width shows the wind speed in km/h."),
         h(3, "map-places", "Labels, extent and inset"),
-        example("map_labels", "Labels from a column, and classes with equal numbers of provinces."),
-        example("map_extent", "Part of the city, with an inset map."),
+        example("map_labels", "Labels from a column, and classes with equal numbers of states."),
+        example("map_extent", "Part of a city, with an inset map."),
+        h(3, "map-north", "North arrows and scale bars"),
+        p("The north arrow is placed in an empty corner, or at the top right next to the title. The scale bar starts at the leftmost point of the map and is placed in the space below it."),
+        example("map_north", "The six north arrows. In a map with `rotate`, the arrow is turned with the map."),
+        example("map_scalebars", "The four scale bars."),
         only("py", h(3, "map-raster", "Rasters"),
              p("Rasters are read with rasterio. Cells without data are left blank."),
-             python(X.RASTER), figure("map_raster", "Raster with a continuous colour scale.", "still")),
+             python(X.RASTER), figure("map_raster", "Raster with a continuous colour scale and an outline.", "still")),
         h(3, "overlay", "Overlay"),
         signature("overlay"),
         p("Draws two or more maps on top of each other, with the first at the bottom. The first map sets the projection, rotation and extent."),
         example("map_overlay", "Points over a map of polygons."),
-        p("Maps can also be combined with `june.multipanel`, with other maps or with charts."),
-        example("map_panels", "Two maps in one figure."),
+        h(3, "map-panels", "Maps in a multipanel figure"),
+        p("Maps can be combined with `june.multipanel`, with other maps or with charts. Maps with the same rotation share one north arrow, and "
+          "maps of the same area share one scale bar. Maps of the same column share one legend. For different columns, set `legend` and "
+          "`legend_title`."),
+        example("map_panels", "Two maps with one legend and one scale bar."),
     ])
 
 
@@ -754,8 +765,10 @@ def sec_cite():
         '<a href="https://doi.org/10.5281/zenodo.25210710">https://doi.org/10.5281/zenodo.25210710</a></p>',
         p("The code is released under the MIT licence. The palettes and documentation are released under CC BY 4.0. The fonts are distributed under "
           "their own licences."),
-        p("The example maps use neighbourhood boundaries and cycling routes from City of Toronto Open Data, and province boundaries from Natural "
-          "Earth. Contains information licensed under the Open Government Licence – Toronto."),
+        p("Data in the example maps: boundaries and cities from Natural Earth; life expectancy, urban population and population change from the "
+          "World Bank (CC BY 4.0); populations of states and provinces from Wikidata; earthquakes from the U.S. Geological Survey; hurricane tracks "
+          "(HURDAT2) and elevation (ETOPO) from NOAA; Toronto neighbourhoods and their populations from City of Toronto Open Data. Contains "
+          "information licensed under the Open Government Licence – Toronto. Boundaries are simplified."),
     ])
 
 

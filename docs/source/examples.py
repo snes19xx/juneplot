@@ -546,122 +546,146 @@ june.multipanel(morning, afternoon,
 
 MAPS = {
     "map_polygons": '''
-june.map(neighbourhoods, colour="trees",
-         title="Tree cover by neighbourhood",
-         legend_title="Tree cover (per cent)")
+june.map(countries, colour="life",
+         title="Life expectancy, 2023",
+         legend_title="Life expectancy (years)")
 ''',
     "map_rotated": '''
-june.map(neighbourhoods, colour="trees",
-         rotate=-18,
-         outline=neighbourhoods,
-         title="Tree cover by neighbourhood",
-         legend_title="Tree cover (per cent)")
+june.map(italy, colour="elevation",
+         rotate=38,
+         outline=italy,
+         scalebar="hairline",
+         title="Mean elevation of Italian provinces",
+         legend_title="Elevation (m)")
 ''',
     "map_categories": '''
-june.map(neighbourhoods, colour="bird",
-         rotate=-18,
-         title="Most common backyard bird",
-         legend_title="Bird")
-''',
-    "map_points": '''
-june.map(nests, colour="species",
-         size="chicks",
-         base=[neighbourhoods],
-         rotate=-18,
-         title="Nests by species and number of chicks",
-         legend_title="Species")
-''',
-    "map_lines": '''
-june.map(routes, colour="kind",
-         size="riders",
-         base=[neighbourhoods],
-         rotate=-18,
-         title="Riders on cycling routes")
-''',
-    "map_circles": '''
-june.map(neighbourhoods, size="raccoons",
-         rotate=-18,
-         title="Raccoon sightings")
-''',
-    "map_two": '''
-june.map(neighbourhoods, colour=["trees", "raccoons"],
-         rotate=-18,
-         title="Tree cover and raccoon sightings",
-         legend_title=["Trees", "Raccoons"])
+june.map(africa, colour="region",
+         title="Regions of Africa",
+         legend_title="Region")
 ''',
     "map_center": '''
-june.map(neighbourhoods, colour="change",
+june.map(europe, colour="change",
          center=0,
-         rotate=-18,
-         legend="polarity",
-         title="Change in tree cover since 2010",
-         legend_title="Change (percentage points)")
+         breaks=[-30, -20, -10, 0, 10, 20, 30],
+         extent=[-22, 35, 34, 66],
+         scalebar="double",
+         title="Population change, 2000 to 2023",
+         legend_title="Change (%)")
+''',
+    "map_two": '''
+june.map(turkey, colour=["elevation", "density"],
+         scalebar="plain",
+         title="Elevation and population density in Turkey",
+         legend_title=["Elevation", "Density"])
+''',
+    "map_points": '''
+june.map(cities, colour="kind",
+         size="population",
+         base=[south_america],
+         order=["National capital", "Regional capital", "Other city"],
+         title="Largest cities of South America",
+         legend_title="City")
+''',
+    "map_depth": '''
+june.map(quakes, colour="depth",
+         base=[coast],
+         extent=[126, 25, 152, 48],
+         breaks=[0, 35, 70, 150, 300, 700],
+         title="Earthquakes of magnitude 6 or more, 2000 to 2025",
+         legend_title="Depth (km)")
+''',
+    "map_circles": '''
+june.map(mexico, size="population",
+         scalebar="hairline",
+         title="Population of Mexican states",
+         legend_title="Millions")
+''',
+    "map_lines": '''
+june.map(hurricanes, colour="storm",
+         size="wind",
+         base=[atlantic],
+         extent=[-98, 8, -30, 48],
+         scalebar="double",
+         title="Three hurricanes of 2017",
+         legend_title="Hurricane")
 ''',
     "map_labels": '''
-june.map(provinces, colour="moose",
+june.map(germany, colour="density",
+         scalebar="plain",
          labels="name",
          breaks="quantiles",
-         title="Moose population by province")
+         title="Population density of German states",
+         legend_title="People per km²")
 ''',
     "map_extent": '''
-june.map(neighbourhoods, colour="trees",
+june.map(toronto, colour="density",
          extent=[-79.48, 43.63, -79.32, 43.71],
          labels="name",
-         inset=neighbourhoods,
-         title="Tree cover downtown",
-         legend_title="Tree cover (per cent)")
+         inset=toronto,
+         breaks="quantiles",
+         title="Population density in downtown Toronto",
+         legend_title="People per km²")
 ''',
     "map_overlay": '''
-a = june.map(neighbourhoods, colour="trees",
-             rotate=-18,
-             legend_title="Tree cover (per cent)")
-b = june.map(nests, size="chicks")
+a = june.map(africa, colour="urban",
+             legend_title="Urban population (%)")
+b = june.map(african_cities, size="population",
+             legend_title="City (millions)")
 
 june.overlay(a, b,
-             title="Nests and tree cover")
+             title="Urban population and largest cities")
 ''',
     "map_panels": '''
-trees = june.map(neighbourhoods, colour="trees",
-                 rotate=-18,
-                 title="Tree cover")
-change = june.map(neighbourhoods, colour="change",
-                  center=0,
-                  rotate=-18,
-                  title="Change since 2010")
+before = june.map(africa, colour="life_1990",
+                  title="1990")
+after = june.map(africa, colour="life_2023",
+                 title="2023")
 
-june.multipanel(trees, change,
-                letters=True)
+june.multipanel(before, after,
+                title="Life expectancy in Africa",
+                legend="classbar",
+                legend_title="Years")
+''',
+    "map_north": '''
+a = june.map(italy, north="arrow", title="arrow")
+b = june.map(mexico, north="half_dart", title="half_dart")
+c = june.map(toronto, north="tilted_dart", title="tilted_dart", rotate=-18)
+d = june.map(turkey, north="paper_plane", title="paper_plane")
+e = june.map(south_america, north="star", title="star")
+g = june.map(new_zealand, north="meridian", title="meridian")
+
+june.multipanel([a, b, c], [d, e, g])
+''',
+    "map_scalebars": '''
+a = june.map(turkey, scalebar="alternating",
+             title="alternating")
+b = june.map(turkey, scalebar="hairline",
+             title="hairline")
+c = june.map(turkey, scalebar="double",
+             title="double")
+d = june.map(turkey, scalebar="plain",
+             title="plain")
+
+june.multipanel([a, b], [c, d])
 ''',
 }
 
 # only in Python
 RASTER = '''
-june.map("temperature.tif",
-         rotate=-18,
-         outline=neighbourhoods,
+june.map("elevation.tif",
+         outline=new_zealand,
          legend="colourbar",
-         title="Surface temperature",
-         unit="°C")
+         title="Elevation of New Zealand",
+         unit="m")
 '''
+
+FOLDER = Path(__file__).resolve().parent / "maps"
 
 
 def make_maps():
-    """The map layers in maps/: real boundaries and cycling routes, with made-up values."""
+    """The map layers in maps/, written by scripts/make_map_data.py."""
     import geopandas as gpd
-    folder = Path(__file__).resolve().parent / "maps"
-    return {f.stem: gpd.read_file(f) for f in sorted(folder.glob("*.geojson"))}
-
-
-def make_raster(path):
-    """A made-up temperature field over Toronto."""
-    import rasterio
-    h, w = 300, 480
-    y, x = np.mgrid[0:1:h * 1j, 0:1:w * 1j]
-    z = 27 + 6 * np.exp(-((x - 0.45) ** 2 + (y - 0.55) ** 2) / 0.05) + 3 * np.sin(5 * x + 2 * y) + 4 * (1 - y)
-    z += np.random.default_rng(5).normal(0, 0.35, z.shape)
-    with rasterio.open(path, "w", driver="GTiff", height=h, width=w, count=1, dtype="float32", crs=4326,
-                       transform=rasterio.transform.from_bounds(-79.65, 43.57, -79.10, 43.87, w, h)) as out:
-        out.write(z.astype("float32"), 1)
+    return {f.stem: gpd.read_file(f) for f in sorted(FOLDER.glob("*.geojson"))}
 
 
 PAPER_LINE = '''

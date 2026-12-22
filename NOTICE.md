@@ -24,6 +24,11 @@ The style guide's example maps use data with their own terms. Do not copy them o
   "Contains information licensed under the Open Government Licence – Toronto."
 - Toronto transit lines: the City of Toronto's GTFS data. Major streets: the City of Toronto Centreline data.
   Both are City of Toronto Open Data, so the same Open Government Licence – Toronto statement applies.
-- Documentation maps (`docs/source/maps/`): neighbourhood boundaries and cycling routes from City of Toronto Open Data
-  (licence and statement above), simplified; province boundaries from Natural Earth (public domain), simplified. The values
-  are made up.
+- Documentation maps (`docs/source/maps/`, written by `scripts/make_map_data.py`), all simplified or summarized from:
+  - Natural Earth: boundaries and cities. Public domain. Crimea, Somaliland and Northern Cyprus are drawn as the United Nations
+    does.
+  - World Bank, World Development Indicators: life expectancy, urban population, population. CC BY 4.0.
+  - Wikidata: populations of states and provinces. CC0.
+  - U.S. Geological Survey: earthquakes. Public domain.
+  - NOAA: HURDAT2 hurricane tracks and ETOPO elevation. Public domain.
+  - City of Toronto Open Data: neighbourhoods and their 2021 census populations. Licence and statement above.
