@@ -9,3 +9,14 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -e "python[test]"
       - run: pytest python
+  d3:
+    runs-on: ubuntu-latest
+    defaults:
+      run: { working-directory: js }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm ci
+      - run: npm run build
+      - run: node --test test/numbers.test.mjs

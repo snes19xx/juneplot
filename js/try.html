@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Try juneplot for d3</title>
+<style>
+  :root { --paper: #fff; --ink: #151516; --muted: #5a6477; --rule: #ddd6ca; --tint: #faf8f4; --red: #990000; }
+  body { margin: 0 auto; max-width: 1240px; padding: 36px 28px 90px; background: var(--paper); color: var(--ink); font: 18px/1.5 "CMU Serif", "New Computer Modern", serif; }
+  h1 { font-weight: 400; font-size: 34px; margin: 0; }
+  h2 { font-weight: 400; font-size: 24px; margin: 54px 0 4px; }
+  p { max-width: 44em; margin: 6px 0; }
+  code, textarea { font-family: "CMU Typewriter Text", Menlo, monospace; }
+  .cell { display: grid; grid-template-columns: minmax(330px, 5fr) 7fr; gap: 26px; padding: 22px 0; border-top: 1px solid var(--rule); }
+  textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--rule); background: var(--tint); color: var(--ink); font-size: 14px; line-height: 1.5; padding: 12px; resize: vertical; tab-size: 2; }
+  textarea:focus { outline: 1px solid var(--muted); }
+  button { font: inherit; font-size: 16px; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); padding: 3px 14px; margin: 8px 6px 0 0; cursor: pointer; transition: border-color .3s ease; }
+  button:hover, button:focus-visible { border-color: var(--ink); }
+  .error { color: var(--red); white-space: pre-wrap; }
+  @media (max-width: 860px) { .cell { grid-template-columns: 1fr; } }
+</style>
+<h1>Try juneplot for d3</h1>
+<p>Change the code and press Run, or Cmd or Ctrl and Enter. The last line's chart is shown. The data are made up: <code>chicks</code>, <code>orcas</code>, <code>feeders</code>, <code>otters</code>, <code>pastimes</code>, <code>lizards</code>, <code>dogs</code>, <code>arrivals</code>, <code>coffee</code>, <code>snowpack</code>, <code>monarchs</code>, <code>sunflowers</code>, <code>hatching</code>, <code>seeds</code>.</p>
+<main></main>
+<script src="dist/june.js"></script>
+<script src="test/demo.js"></script>
+<script>
+const CELLS = [
+["Bar", "Option names are the same as in Python.", `june.bar(chicks, {x: "colony", y: "mass",
+  error: "sd",
+  title: "Emperor penguin chick mass by colony",
+  ylabel: "Chick mass",
+  unit: "kg",
+  xlabel: null,
+  animate: true})`],
+["", "Groups, and <code>stack</code>. Try <code>orient: \"v\"</code>.", `june.bar(otters, {x: "region", y: "share",
+  colour: "prey",
+  stack: true,
+  orient: "h",
+  title: "Sea otter diet by region",
+  xlabel: "Share of prey",
+  unit: "per cent",
+  ylabel: null,
+  animate: true})`],
+["Line", "Try <code>legend: \"inline\"</code>, <code>points: true</code>.", `june.line(orcas, {x: "year", y: "whales",
+  colour: "pod",
+  legend: "direct",
+  title: "Southern Resident orcas by pod",
+  ylabel: "Whales",
+  xlabel: null,
+  animate: true})`],
+["Histogram", "Try <code>gaps: false</code>, <code>median: true</code>, <code>bins: 20</code>.", `june.histogram(chicks, {x: "mass",
+  kde: true,
+  mean: true,
+  title: "Emperor penguin chick mass",
+  xlabel: "Chick mass",
+  xunit: "kg",
+  ylabel: "Chicks",
+  animate: true})`],
+["Dot", "Same options as <code>bar</code>, with an axis that does not have to include zero.", `june.dot(lizards, {x: "species", y: "temp",
+  error: "ci",
+  title: "Body temperature of three lizards",
+  ylabel: "Mean body temperature",
+  unit: "°C",
+  xlabel: null,
+  animate: true})`],
+["Scatter", "Try <code>colour: \"group\"</code>, <code>colour: \"height\"</code>, <code>size: \"height\"</code>, <code>corr: \"spearman\"</code>.", `june.scatter(dogs, {x: "weight", y: "lifespan",
+  fit: "linear",
+  show_p: true,
+  title: "Lifespan and weight of dog breeds",
+  xlabel: "Weight", xunit: "kg",
+  ylabel: "Lifespan", yunit: "years",
+  animate: true})`],
+["Raincloud and box", "Try <code>june.box</code>, <code>orient: \"h\"</code>.", `june.raincloud(lizards, {x: "species", y: "temp",
+  title: "Body temperature of three lizards",
+  ylabel: "Body temperature",
+  unit: "°C",
+  xlabel: null,
+  animate: true})`],
+["Dumbbell", "", `june.dumbbell(arrivals, {x: "species", start: "day_1980", end: "day_2020",
+  labels: ["1980", "2020"],
+  title: "Spring arrival of migratory birds",
+  xlabel: "Arrival",
+  unit: "day of year",
+  animate: true})`],
+["Heatmap", "Try <code>legend</code> as <code>\"ladder\"</code>, <code>\"ruler\"</code>, <code>\"histogram\"</code>, <code>\"ledger\"</code>, <code>\"polarity\"</code> or <code>\"sigma\"</code>.", `june.heatmap(snowpack, {x: "year", y: "range",
+  value: "change",
+  center: 0,
+  labels: true,
+  title: "Snowpack against the long-run average",
+  unit: "per cent",
+  xlabel: null, ylabel: null,
+  animate: true})`],
+["Multipanel", "Each array is a row.", `const a = june.bar(chicks, {x: "colony", y: "mass", error: "sd",
+  title: "By colony", ylabel: "Chick mass", unit: "kg", xlabel: null});
+const b = june.histogram(chicks, {x: "mass",
+  title: "All chicks", xlabel: "Chick mass", xunit: "kg", ylabel: "Chicks"});
+const c = june.line(orcas, {x: "year", y: "whales", colour: "pod",
+  title: "Orca pods", ylabel: "Whales", xlabel: null});
+
+june.multipanel([a, b], [c], {
+  title: "Penguins and orcas",
+  letters: true,
+  animate: true})`],
+["", "Shared legend. Try <code>\"keybox\"</code>, <code>\"plate\"</code>, <code>\"each\"</code>, <code>null</code>, and <code>legend_title: [\"pod\", \"left\"]</code>.", `const pods = (keep, title) => june.line(orcas.filter(keep), {
+  x: "year", y: "whales", colour: "pod",
+  title, ylabel: "Whales", xlabel: null, ylim: [10, 40]});
+const early = pods((d) => d.year < 2000, "Before 2000");
+const late = pods((d) => d.year >= 2000, "Since 2000");
+
+june.multipanel(early, late, {
+  legend: "inline",
+  title: "Southern Resident orcas",
+  animate: true})`],
+["Style", "Applies to all charts drawn afterwards.", `june.use({paper: "dark", size: 11,
+  colours: {categorical: "lamplight"}});
+const night = june.line(orcas, {x: "year", y: "whales", colour: "pod",
+  title: "Southern Resident orcas", animate: true});
+june.use();   // back to the defaults
+night`],
+];
+// run every statement, then return the last expression
+function evaluate(code) {
+  const lines = code.trimEnd().split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const body = `${lines.slice(0, i).join("\n")}\nreturn (${lines.slice(i).join("\n").replace(/;\s*$/, "")}\n)`;
+    let run;
+    try { run = new Function(body); } catch { continue; }
+    return run();
+  }
+  return new Function(code)();
+}
+for (const [name, note, code] of CELLS) {
+  const box = document.createElement("section");
+  box.innerHTML = `${name ? `<h2>${name}</h2>` : ""}<p>${note}</p><div class="cell"><div><textarea spellcheck="false"></textarea>
+    <button>Run</button><button>Replay</button><button>Save PNG</button></div><div class="out"></div></div>`;
+  document.querySelector("main").append(box);
+  const [area, out, [run, again, save]] = [box.querySelector("textarea"), box.querySelector(".out"), box.querySelectorAll("button")];
+  area.value = code;
+  area.rows = code.split("\n").length + 1;
+  const fail = (e) => out.replaceChildren(Object.assign(document.createElement("p"), { className: "error", textContent: `${e.name}: ${e.message}` }));
+  const go = () => {
+    try {
+      const chart = evaluate(area.value);
+      if (!chart?.june) throw new Error("the last line should be a chart");
+      out.replaceChildren(chart);
+    } catch (e) { fail(e); }
+  };
+  run.onclick = go;
+  again.onclick = () => { try { june.replay(out.querySelector("svg")); } catch (e) { fail(e); } };
+  save.onclick = () => june.save(out.querySelector("svg"), "chart.png").catch(fail);
+  area.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(); } };
+  go();
+}
+</script>
+</html>

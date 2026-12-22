@@ -1,15 +1,40 @@
-# juneplot (d3)
+# juneplot for d3
 
-`src/juneplot.js` exports a factory that takes d3 and returns the chart functions. Every chart returns an SVG node.
+The d3 version of juneplot. Function names, option names and defaults are the same as in the Python package, with options
+passed as an object:
+
+| Python | d3 |
+| --- | --- |
+| `june.bar(df, x="colony", y="mass", error="sd")` | `june.bar(rows, {x: "colony", y: "mass", error: "sd"})` |
+| `june.multipanel([a, b], [c], title="Birds")` | `june.multipanel([a, b], [c], {title: "Birds"})` |
+| `legend_title=("pod", "left")` | `legend_title: ["pod", "left"]` |
+| `True`, `None` | `true`, `null` |
+| `june.use(size=11, paper="cream")` | `june.use({size: 11, paper: "cream"})` |
 
 ```js
-import * as d3 from "d3";
-import makeJunePlot from "juneplot";
+import * as june from "juneplot";        // needs d3 7 beside it
 
-const junePlot = makeJunePlot(d3);
-document.body.append(junePlot.raincloud(data, { x: "group", y: "value", title: "Title" }));
+const rows = await d3.csv("chicks.csv", d3.autoType);
+document.body.append(june.bar(rows, {x: "colony", y: "mass", error: "sd", title: "Chick mass", unit: "kg"}));
 ```
 
-In a plain page, load d3 first, then `src/juneplot.js`; it defines `junePlot` globally.
+For pages without modules, `dist/june.js` includes d3 and defines a global `june`. Charts are returned as SVG nodes.
 
-Palettes are in `src/palettes.json`. Fonts are not bundled. See `NOTICE.md` at the repository root.
+- **Charts:** `bar`, `dot`, `line`, `scatter`, `histogram`, `box`, `raincloud`, `dumbbell`, `heatmap` and `multipanel`, with the
+  options, legends, fits and palettes of the Python package. `june.list("charts")` and `june.list("legends")` name them.
+- **`animate: true`** animates a chart when it is scrolled into view, and `june.replay(chart)` plays it again. Not available in
+  Python. Turned off when the browser is set to reduce motion.
+- **`june.save("name.png")`** or `"name.svg"` downloads the most recent chart, and `june.save(chart, "name.png")` a given chart. Charts
+  with overlapping text are not saved. `june.check(chart)` lists the problems.
+- **Fonts:** `await june.use({fonts: "fonts"})` loads `newcm10-book.woff2` and `lora-italic.woff2` from that folder.
+  Without it, fonts installed on the computer are used.
+
+`src/juneplot.js` is the earlier chart collection (`juneplot/charts`), unchanged.
+
+## Working on it
+
+```bash
+npm install && npm run build     # writes dist/june.js, which try.html needs
+npm test                         # numbers against Python's, charts in Google Chrome
+open try.html                    # a page to play with
+```

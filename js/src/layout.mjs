@@ -1,0 +1,268 @@
+// One chart's layout: margins, scales, ticks and legends, then painting. All lengths in points.
+import * as d3 from "d3";
+import { circlesLegend, keyItems, keyLegend, scaleLegend, statsLegend } from "./legends.mjs";
+import { still } from "./motion.mjs";
+import { multiples, numberFormat, textFormat, ticks } from "./numbers.mjs";
+import { FRAMED } from "./read.mjs";
+import { labelWidth, parts, style, textWidth, wrapped, write } from "./style.mjs";
+
+export const natural = (spec, w) => spec.tall ?? Math.max(172.8, (spec.ratio ?? 0.6) * w);
+export const lineDelay = (i) => 0.2 + 0.12 * i;
+
+const inside = (v, lim) => v >= Math.min(...lim) - 1e-9 && v <= Math.max(...lim) + 1e-9;
+
+function axisTicks(axis, length) {
+  if (axis.names) {
+    const major = axis.names.map((_, i) => i + (axis.offset ?? 0));
+    return { major, minor: d3.range(-0.5, axis.names.length).filter((v) => inside(v, axis.lim)), labels: axis.names };
+  }
+  if (axis.dates) {
+    const scale = d3.scaleUtc().domain(axis.lim);
+    const major = scale.ticks(Math.max(2, Math.min(8, Math.floor(length / (5 * style.size)))));
+    return { major: major.map(Number), minor: d3.pairs(major, (a, b) => (+a + +b) / 2), labels: major.map(scale.tickFormat()) };
+  }
+  const room = Math.floor(length / ((style.size - 1) * (axis.isX ? 3 : 2)));
+  const all = axis.step ? multiples(axis.step, axis.lim) : ticks(...d3.sort(axis.lim), Math.min(9, Math.max(1, room)));
+  const step = all[1] - all[0];
+  const major = all.filter((t) => inside(t, axis.lim));
+  const minor = d3.range(-1, major.length).map((i) => (major[0] ?? 0) + (i + 0.5) * step).filter((t) => inside(t, axis.lim));
+  return { major, minor, labels: major.map(axis.format ? textFormat(axis.format) : numberFormat(major, axis.plain)) };
+}
+
+/** Crowded x labels: names break at spaces, then turn 45 degrees; numbers keep every second or third. */
+function fitLabels(tx, sx, names, size) {
+  const crowded = (lines) => {
+    const shown = lines.map((l, i) => [sx(tx.major[i]), d3.max(l, (t) => textWidth(t, size)) / 2]).filter(([, half]) => half);
+    return d3.pairs(shown).some(([[a, p], [b, q]]) => a + p + 3 > b - q);
+  };
+  const plain = tx.labels.map((t) => [t]);
+  if (!crowded(plain)) return { lines: plain, turn: 0 };
+  if (names) {
+    const split = tx.labels.map((t) => t.split(" "));
+    return crowded(split) ? { lines: plain, turn: -45 } : { lines: split, turn: 0 };
+  }
+  const every = [2, 3, 4].find((k) => !crowded(plain.map(([t], i) => [i % k ? "" : t]))) ?? 4;
+  return { lines: plain.map(([t], i) => [i % every ? "" : t]), turn: 0 };
+}
+
+// empty corners
+
+/** Whether a mark comes inside the box. marks: {boxes: [[x0, y0, x1, y1]], dots: [[x, y, r]], lines: [[[x, y], ...]]} */
+function taken([x0, y0, x1, y1], { boxes = [], dots = [], lines = [] }) {
+  return boxes.some(([a, b, c, d]) => Math.min(a, c) < x1 && Math.max(a, c) > x0 && Math.min(b, d) < y1 && Math.max(b, d) > y0)
+    || dots.some(([x, y, r]) => Math.hypot(x - Math.max(x0, Math.min(x1, x)), y - Math.max(y0, Math.min(y1, y))) < r)
+    || lines.some((pts) => d3.pairs(pts).some(([p, q]) => crosses(p, q, x0, y0, x1, y1)));
+}
+
+function crosses([ax, ay], [bx, by], x0, y0, x1, y1) {
+  let [from, to] = [0, 1];
+  for (const [d, near, far] of [[bx - ax, x0 - ax, x1 - ax], [by - ay, y0 - ay, y1 - ay]]) {
+    if (d === 0) {
+      if (near > 0 || far < 0) return false;
+    } else {
+      const [s, t] = d3.sort([near / d, far / d]);
+      [from, to] = [Math.max(from, s), Math.min(to, t)];
+      if (from > to) return false;
+    }
+  }
+  return true;
+}
+
+const clear = () => Math.max(6, style.size - 1);
+
+function corner(legend, { x0, y0, x1, y1 }, marks, placed) {
+  const c = clear();
+  const { w, h } = legend;
+  if (w + 2 * c > x1 - x0 || h + 2 * c > y1 - y0) return null;
+  const spots = [[x1 - c - w, y0 + c], [x0 + c, y0 + c], [x1 - c - w, y1 - c - h], [x0 + c, y1 - c - h]];
+  return spots.find(([x, y]) => {
+    const box = [x - c, y - c, x + w + c, y + h + c];
+    return !taken(box, marks) && !taken(box, { boxes: placed });
+  }) ?? null;
+}
+
+// layout
+
+function framedLegends(spec, legend, hide, width) {
+  const out = [];
+  const items = keyItems(spec);
+  if (FRAMED.includes(legend)) {
+    const column = spec.key && !spec.key.fixed ? spec.key.column : "";
+    const [text, place] = [spec.options.legend_title].flat();
+    const title = [text ?? column, place ?? "center"];
+    // one row first, then folded
+    out.push([items.length, items.length > 3 ? 2 : 1].map((most) => keyLegend(items, width - 2 * clear(), legend, title, most)));
+  }
+  if (spec.circles && !hide.includes("circles")) out.push([circlesLegend(spec.circles)]);
+  if (spec.stats?.length) out.push([statsLegend(spec.stats)]);
+  return out;
+}
+
+/** Lay a chart out at w x h points. panel carries what june.multipanel sets. A chart by itself grows taller
+ *  when a legend needs room above the marks. */
+export function layout(spec, w, h, panel = null) {
+  const s = style.size;
+  const small = s - 1;
+  const pad = 0.5 * s;
+  const grow = !panel || panel.grow;
+  const hide = panel?.hide ?? [];
+  const more = panel?.more ?? { left: 0, right: 0, top: 0, bottom: 0 };
+  const titleSize = panel?.titleSize ?? s + 3;
+  const named = `${panel?.letter ? `${panel.letter} ` : ""}${spec.title}`.trim();
+  const title = !named ? [] : panel ? wrapped(named, w - 14, titleSize) : [named];
+  const xlabel = panel?.noX ? "" : spec.xlabel;
+  const ylabel = panel?.noY ? "" : spec.ylabel;
+  const legend = hide.includes("key") ? null : spec.legend;
+  const c = clear();
+  const bands = [];
+
+  let m = { left: 40, right: 10, top: 20, bottom: 30 };
+  let out;
+  for (let pass = 0; pass < 9; pass++) {
+    const banded = d3.sum(bands, (b) => b.legend.h + 3 * c);
+    const scaleKey = spec.scaleLegend && !hide.includes("scale")
+      ? scaleLegend(spec.scaleLegend, spec.scale, w - m.left - m.right, w) : null;
+    let tall = grow ? h + banded : h;
+    if (grow && scaleKey?.side) tall = Math.max(tall, scaleKey.h + 21.6);
+    const [pw, ph] = [w - m.left - m.right, tall - m.top - m.bottom];
+    const x = { ...spec.x, isX: true, format: spec.x.valued && (spec.formatX || !spec.y.valued) ? spec.options.format : null };
+    const y = { ...spec.y, format: spec.y.valued ? spec.options.format : null };
+    if (spec.fitValue) {
+      if (spec.across) x.lim = spec.fitValue(pw, ph);
+      else y.lim = spec.fitValue(ph, pw);
+    }
+    const [tx, ty] = [axisTicks(x, pw), axisTicks(y, ph)];
+    const sx = d3.scaleLinear(x.lim, [m.left, m.left + pw]);
+    const fit = panel || spec.bare ? fitLabels(tx, sx, !!x.names, small) : { lines: tx.labels.map((t) => [t]), turn: 0 };
+    const inline = legend === "inline" ? keyLegend(keyItems(spec), pw, null, spec.options.legend_title ?? "") : null;
+
+    const lastWide = d3.max(fit.lines.at(-1) ?? [""], (t) => textWidth(t, small)) ?? 0;
+    const over = fit.turn ? 0 : sx(tx.major.at(-1) ?? 0) + lastWide / 2 - (m.left + pw);
+    const names = legend === "direct" ? 13 + d3.max(spec.ends, (e) => textWidth(e.name, small)) : 0;
+    const labelTall = fit.turn ? d3.max(fit.lines, ([t]) => textWidth(t, small)) * Math.SQRT1_2 + 0.8 * small
+      : (d3.max(fit.lines, (l) => l.length) ?? 1) * 1.2 * small;
+    const lean = fit.turn ? d3.max(fit.lines, ([t], i) => textWidth(t, small) * Math.SQRT1_2 - (sx(tx.major[i]) - m.left)) : 0;
+    const yWide = d3.max(ty.labels, (t) => textWidth(t, small)) ?? 0;
+    const next = {
+      left: Math.max(pad + (parts(ylabel).length ? 1.25 * s + 3 : 0) + yWide + 3.5, pad + lean) + more.left,
+      right: pad + Math.max(0, over, names) + (scaleKey?.side ? scaleKey.w + 18 : 0) + more.right,
+      top: pad + (title.length ? title.length * 1.2 * titleSize + 6 : 0.4 * small) + (inline ? inline.h + 6 : 0) + banded + more.top,
+      bottom: pad + 3.5 + labelTall + (parts(xlabel).length ? 1.4 * s + 2 : 0) + (scaleKey && !scaleKey.side ? scaleKey.h + 14 : 0)
+        + more.bottom,
+    };
+    const settled = Object.keys(m).every((k) => Math.abs(m[k] - next[k]) < 0.05);
+    m = next;
+
+    // legends in empty corners, or in a band opened above the marks
+    const area = { x0: m.left, x1: w - m.right, y0: m.top, y1: tall - m.bottom };
+    const marks = spec.occupied?.(d3.scaleLinear(x.lim, [area.x0, area.x1]), d3.scaleLinear(y.lim, [area.y1, area.y0])) ?? {};
+    const spots = [];
+    let opened = false;
+    framedLegends(spec, legend, hide, area.x1 - area.x0).forEach((shapes, i) => {
+      const band = bands.find((b) => b.i === i);
+      if (band) return;
+      const placed = spots.map(({ at, legend: l }) => [at[0], at[1], at[0] + l.w, at[1] + l.h]);
+      for (const shape of shapes) {
+        const at = corner(shape, area, marks, placed);
+        if (at) {
+          spots.push({ at, legend: shape });
+          return;
+        }
+      }
+      if (pass) {
+        bands.push({ i, legend: shapes.find((l) => l.w + 2 * c <= area.x1 - area.x0) ?? shapes.at(-1) });
+        opened = true;
+      }
+    });
+    let top = area.y0;
+    for (const b of bands) {
+      top -= b.legend.h + 3 * c;
+      spots.push({ at: [area.x1 - c - b.legend.w, top + c], legend: b.legend });
+    }
+    out = { spec, w, h: tall, m, x, y, tx, ty, fit, title, titleSize, xlabel, ylabel, legend, inline, labelTall, more, spots, scaleKey,
+      banded };
+    if (settled && !opened && pass > 1) break;
+  }
+  return out;
+}
+
+export function paint(sheet, l, x0, y0) {
+  const { spec, w, h, m, x, y, tx, ty, fit } = l;
+  const s = style.size;
+  const small = s - 1;
+  const [left, right, top, bottom] = [x0 + m.left, x0 + w - m.right, y0 + m.top, y0 + h - m.bottom];
+  const sx = d3.scaleLinear(x.lim, [left, right]);
+  const sy = d3.scaleLinear(y.lim, [bottom, top]);
+  const g = sheet.g.append("g");
+  const move = sheet.move ?? still;
+
+  if (!spec.bare) {
+    for (const [t, scale, across, valued] of [[tx, sx, false, x.valued], [ty, sy, true, y.valued]]) {
+      const a = valued ? 1 : 0.45;
+      for (const [at, width, alpha] of [[t.minor, 0.3, 0.7 * a], [t.major, 0.5, a]]) {
+        const d = at.map((v) => (across ? `M${left},${scale(v)}H${right}` : `M${scale(v)},${bottom}V${top}`)).join("");
+        const lines = g.append("path").attr("d", d || null).attr("stroke", style.rule).attr("stroke-width", width).attr("opacity", alpha);
+        if (across) move.grow(lines, "X", left, 0, 0, 0.6);
+        else move.grow(lines, "Y", 0, bottom, 0, 0.6);
+      }
+    }
+  }
+  const id = `june-${sheet.id}-${sheet.clips++}`;
+  g.append("clipPath").attr("id", id).append("rect").attr("x", left).attr("y", top - 1).attr("width", right - left)
+    .attr("height", bottom - top + 2);
+  spec.marks(g.append("g").attr("clip-path", spec.unclipped ? null : `url(#${id})`), sx, sy, move);
+  if (!spec.bare) {
+    const axis = (d) => g.append("path").attr("d", d).attr("stroke", style.muted).attr("stroke-width", 0.6).attr("stroke-linecap", "square");
+    move.grow(axis(`M${left},${bottom}V${top}`), "Y", 0, bottom, 0, 0.6);
+    move.grow(axis(`M${left},${bottom}H${right}`), "X", left, 0, 0, 0.6);
+  }
+  spec.over?.(sheet, sx, sy, move);
+
+  const tick = { size: small, fill: style.muted, kind: "tick" };
+  fit.lines.forEach((lines, i) => {
+    const at = sx(tx.major[i]);
+    if (fit.turn) write(sheet, lines[0], at + 0.35 * small, bottom + 3.5 + 0.6 * small, { ...tick, anchor: "end", turn: fit.turn });
+    else lines.forEach((t, k) => write(sheet, t, at, bottom + 3.5 + (0.75 + 1.2 * k) * small, tick));
+  });
+  ty.labels.forEach((t, i) => write(sheet, t, left - 3.5, sy(ty.major[i]) + 0.32 * small, { ...tick, anchor: "end" }));
+
+  write(sheet, l.xlabel, (left + right) / 2, bottom + 3.5 + l.labelTall + 2 + 0.95 * s);
+  write(sheet, l.ylabel, x0 + 0.5 * s + l.more.left + 0.8 * s, (top + bottom) / 2, { turn: -90 });
+  let up = top - l.banded - 6 - 0.2 * small;
+  if (l.inline) {
+    const at = top - l.banded - 5 - l.inline.h;
+    l.inline.paint(sheet, (left + right) / 2 - l.inline.w / 2, at);
+    up = at - 6;
+  }
+  l.title.toReversed().forEach((t, i) => write(sheet, t, (left + right) / 2, up - 1.2 * l.titleSize * i, { size: l.titleSize }));
+  if (l.legend === "direct") direct(sheet, spec.ends, sx, sy, move);
+  for (const { at, legend } of l.spots) legend.paint(sheet, x0 + at[0], y0 + at[1])?.forEach?.((el) => move.fade(el, 1.2));
+  if (l.scaleKey?.side) l.scaleKey.paint(sheet, x0 + w - 0.5 * s - l.scaleKey.w, Math.max(y0 + 7, (top + bottom - l.scaleKey.h) / 2));
+  else if (l.scaleKey) l.scaleKey.paint(sheet, left, y0 + h - 5 - l.scaleKey.h);
+}
+
+function direct(sheet, ends, sx, sy, move) {
+  const size = style.size - 1;
+  const at = d3.sort(ends, (e) => sy(e.y)).map((e) => ({ ...e, py: sy(e.y), ny: sy(e.y) }));
+  const gap = Math.max(1.35 * size, 0.9 * size + 3.5);
+  for (let k = 0; k < 200; k++) {
+    let moved = false;
+    for (const [a, b] of d3.pairs(at)) {
+      const push = (gap - (b.ny - a.ny)) / 2;
+      if (push > 0.01) [a.ny, b.ny, moved] = [a.ny - push, b.ny + push, true];
+    }
+    if (!moved) break;
+  }
+  for (const e of at) {
+    const px = sx(e.x);
+    const delay = lineDelay(ends.findIndex((d) => d.name === e.name)) + 0.8;
+    move.pop(sheet.g.append("circle").attr("cx", px).attr("cy", e.py).attr("r", 2.3).attr("fill", e.colour), px, e.py, delay);
+    if (Math.abs(e.ny - e.py) > 0.5) {
+      move.fade(sheet.g.append("path").attr("d", `M${px + 4},${e.py}L${px + 8},${e.ny}`).attr("stroke", style.muted)
+        .attr("stroke-width", 0.4), delay + 0.1);
+    }
+    move.fade(write(sheet, e.name, px + 13, e.ny + 0.32 * size, { size, anchor: "start" }), delay + 0.1, 0, 4);
+  }
+}
+
+export { labelWidth };
