@@ -396,7 +396,7 @@ function insetMap(list, main) {
   const { projection } = suited(list, null, 0);
   const [[x0, y0], [x1, y1]] = d3.geoPath(projection).bounds(collection(list));
   const shape = (y1 - y0) / (x1 - x0);
-  return { keep: true, sized(room) {
+  return { keep: true, inset: true, sized(room) {
     const h = Math.min(0.2 * room * shape, 0.24 * room);
     return { w: h / shape, h };
   }, paint(sheet, x, y, { w }, corners) {

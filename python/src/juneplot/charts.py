@@ -1407,6 +1407,7 @@ def _finish(f, *specs):
             maps.draw(f, sp)
         if f.map:
             maps.fit(f)
+            maps.true_bar(f)
     for leg in plates:
         _plate_inner(fig, ax, leg)
     if _panel or _in_notebook():

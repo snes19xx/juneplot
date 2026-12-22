@@ -295,3 +295,35 @@ def test_a_legend_in_its_own_row_is_centred_under_the_map(cells, missing):
     strip, x, _ = next(q for q in m.parts if not hasattr(q[0], "ax"))
     assert x + strip.mid == pytest.approx(m.size[0] / 2, abs=0.02)
     assert m.check() == []
+
+
+def _bar_is_true(f):
+    """The drawn length of the scale bar against its label, on the map as it ended up."""
+    f.fig.canvas.draw()
+    bar = f.map["drawn"]["ax"]
+    label = next(t.get_text() for t in bar.texts if t.get_text().endswith(" km"))
+    metres = float(label[:-3].replace(",", "")) * 1000
+    boxes = [p.get_window_extent() for p in bar.patches] or [bar.lines[0].get_window_extent()]
+    long = max(b.x1 for b in boxes) - min(b.x0 for b in boxes)
+    x0, x1 = f.ax.get_xlim()
+    return long / f.ax.bbox.width * (x1 - x0) == pytest.approx(metres, rel=0.03)
+
+
+def test_an_inset_goes_under_the_scale_bar_when_the_corners_are_full(cells):
+    middle = (X + 2500, Y + 2500, X + 9500, Y + 5500)
+    for more in ({}, {"height": 5}, {"width": "half"}):
+        f = june.map(cells, colour="n", extent=middle, inset=cells, **more)
+        _clean(f)
+        f.fig.canvas.draw()
+        small = f.fig.axes[-1].bbox
+        bar = f.map["drawn"]["ax"].bbox
+        assert small.y1 < bar.y0 and small.x0 < f.ax.bbox.x0 + 0.1 * f.ax.bbox.width
+        assert _bar_is_true(f)
+
+
+def test_the_scale_bar_stays_true_when_the_map_shrinks(cells):
+    whole = gpd.GeoDataFrame({"n": [1.0]}, geometry=[cells.union_all()], crs=cells.crs)
+    for kw in ({"height": 4}, {"height": 4, "north": "star"}, {"height": 3, "north": True, "inset": whole}):
+        assert _bar_is_true(june.map(cells, colour="kind", title="A title", **kw))
+    f = june.multipanel(june.map(cells, colour="n", north=True), june.map(cells, colour="m"), height=3)
+    assert _bar_is_true(f.panels[0])

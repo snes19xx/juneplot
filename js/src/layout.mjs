@@ -146,6 +146,7 @@ export function layout(spec, w, h, panel = null) {
   const c = clear();
   const bands = [];
   let barBelow = 0;  // how far the scale bar reaches under the map
+  let inset = null;  // an inset map under the scale bar: {legend, at, extra}
   let beside = null;  // a north arrow at the top right, level with the title
 
   let m = { left: 40, right: 10, top: 20, bottom: 30 };
@@ -181,13 +182,14 @@ export function layout(spec, w, h, panel = null) {
       : (d3.max(fit.lines, (l) => l.length) ?? 1) * 1.2 * small;
     const lean = fit.turn ? d3.max(fit.lines, ([t], i) => textWidth(t, small) * Math.SQRT1_2 - (sx(tx.major[i]) - m.left)) : 0;
     const yWide = d3.max(ty.labels, (t) => textWidth(t, small)) ?? 0;
+    const rows = together ? Math.max(under.h, barBelow) + 8 : (barBelow ? barBelow + 4 : 0) + (under ? under.h + (spec.map ? 10 : 14) : 0);
     const next = {
       left: (spec.map ? pad : Math.max(pad + (parts(ylabel).length ? 1.25 * s + 3 : 0) + yWide + 3.5, pad + lean)) + more.left,
       right: pad + Math.max(0, over, names) + (scaleKey?.side ? scaleKey.w + 18 : 0) + more.right,
       top: Math.max(pad + (title.length ? title.length * 1.2 * titleSize + 6 : 0.4 * small) + (inline ? inline.h + 6 : 0), beside ? beside.h + 5 : 0)
         + banded + more.top,
       bottom: pad + (spec.map ? 0 : 3.5) + labelTall + (parts(xlabel).length ? 1.4 * s + 2 : 0)
-        + (together ? Math.max(under.h, barBelow) + 8 : (barBelow ? barBelow + 4 : 0) + (under ? under.h + (spec.map ? 10 : 14) : 0)) + more.bottom,
+        + rows + (inset?.extra ?? 0) + more.bottom,
     };
     const settled = Object.keys(m).every((k) => Math.abs(m[k] - next[k]) < 0.05);
     m = next;
@@ -218,6 +220,16 @@ export function layout(spec, w, h, panel = null) {
           return;
         }
       }
+      if (shapes[0].inset) {
+        const [l, x] = [shapes[0], bar ? barAt[0] + bar.left : area.x0];
+        const keyLeft = !under ? Infinity : together ? area.x1 - under.w : centred(under, area.x0, area.x1);
+        const y = area.y1 + (x + l.w + 12 > keyLeft ? rows + 4 : barBelow + 8);
+        const extra = Math.max(0, y + l.h - area.y1 - rows);
+        opened ||= !inset || Math.abs(inset.extra - extra) > 0.05;
+        inset = { extra };
+        spots.push({ at: [x, y], legend: l });
+        return;
+      }
       const over = Math.max(inline?.w ?? 0, ...title.map((t) => textWidth(t, titleSize)));
       if (pass && shapes[0].north && (area.x0 + area.x1 + over) / 2 < area.x1 - shapes[0].w - 8) {
         [beside, opened] = [shapes[0], true];
@@ -232,7 +244,7 @@ export function layout(spec, w, h, panel = null) {
       spots.push({ at: [area.x1 - c - b.legend.w, top + c], legend: b.legend });
     }
     out = { spec, w, h: tall, m, x, y, tx, ty, fit, title, titleSize, xlabel, ylabel, legend, inline, labelTall, more, spots, scaleKey,
-      banded, bar, barAt, together };
+      banded, bar, barAt, together, extra: inset?.extra ?? 0 };
     if (settled && !opened && pass > 1) break;
   }
   return out;
@@ -295,7 +307,7 @@ export function paint(sheet, l, x0, y0) {
   }
   l.bar?.paint(sheet, x0 + l.barAt[0], y0 + l.barAt[1], move);
   if (l.scaleKey?.side) l.scaleKey.paint(sheet, x0 + w - 0.5 * s - l.scaleKey.w, Math.max(y0 + 7, (top + bottom - l.scaleKey.h) / 2));
-  else if (l.scaleKey) l.scaleKey.paint(sheet, l.together ? right - l.scaleKey.w : spec.map ? centred(l.scaleKey, left, right) : left, y0 + h - 5 - l.scaleKey.h);
+  else if (l.scaleKey) l.scaleKey.paint(sheet, l.together ? right - l.scaleKey.w : spec.map ? centred(l.scaleKey, left, right) : left, y0 + h - 5 - l.extra - l.scaleKey.h);
 }
 
 function direct(sheet, ends, sx, sy, move) {

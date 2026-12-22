@@ -618,7 +618,10 @@ def inset(f, layer, fr):
     w = 0.2 * ax.bbox.width * 72 / fig.dpi
     h = min(w * (y1 - y0) / (x1 - x0), 1.2 * w)
     w = h * (x1 - x0) / (y1 - y0)
-    cax = _corner_axes(f, w, h)
+    if C._corner(ax, w * fig.dpi / 72, h * fig.dpi / 72):
+        cax = _corner_axes(f, w, h)
+    else:
+        cax = _under_the_bar(f, w, h)
     cax.set_xlim(x0, x1)
     cax.set_ylim(y0, y1)
     if _kind(g) == "Polygon":
@@ -635,6 +638,48 @@ def inset(f, layer, fr):
         cax.plot((p + r) / 2, (q + s) / 2, "s", ms=4.5, color=core.colors("convocation")[1], mew=0, zorder=3)
     else:
         cax.add_patch(Rectangle((p, q), r - p, s - q, fill=False, edgecolor=core.colors("convocation")[1], lw=1, zorder=3))
+
+
+def _under_the_bar(f, w, h):
+    """Axes of w x h points under the map at the left, below the scale bar."""
+    fig, ax = f.fig, f.ax
+
+    def spot():
+        fw, fh = fig.get_size_inches() * 72
+        p, bar = ax.get_position(), f.map.get("drawn")
+        x = bar["ax"].get_position().x0 * fw + bar["left"] if bar else p.x0 * fw
+        fig.canvas.draw()
+        boxes = [(b.x0 * 72 / fig.dpi, b.x1 * 72 / fig.dpi, b.y0 * 72 / fig.dpi)
+                 for b in (a.get_tightbbox() for a in fig.axes if a is not ax)]
+        above = [y0 for x0, x1, y0 in boxes if x0 < x + w + 10 and x1 > x and y0 < p.y0 * fh]
+        return x, min([p.y0 * fh, *above]) - 8 - h
+
+    x, y = spot()
+    more = max(0, 5 - y) / 72
+    if more:
+        low = ax.get_position().y0
+        under = [a for a in fig.axes if a is not ax and (a.get_position().y0 + a.get_position().y1) / 2 < low]
+        _reshape(f, 0 if f.map["fixed"] else more, more)
+        for a in under:
+            q = a.get_position()
+            a.set_position([q.x0, q.y0 + more / fig.get_figheight(), q.width, q.height])
+        fit(f)
+        true_bar(f)
+        x, y = spot()
+    return _cax(fig, x, y, w, h)
+
+
+def true_bar(f):
+    """Draw the scale bar again if the map changed size after it was drawn."""
+    bar = f.map.get("drawn")
+    if bar and abs(_per_metre(f) / bar["per"] - 1) > 0.002:
+        bar["ax"].remove()
+        scale_bar(f, bar["style"])
+
+
+def _per_metre(f):
+    x0, x1 = f.ax.get_xlim()
+    return f.ax.bbox.width / f.fig.dpi / (x1 - x0)
 
 
 def scale_bar(f, style):
@@ -672,7 +717,9 @@ def scale_bar(f, style):
             fit(f)
             x, y = _under_the_left(f, left, need, tall)
     metres = (ax.get_xlim()[1] - ax.get_xlim()[0]) * f.map["metre"]
-    _scale(_cax(fig, x, y, need, tall), style, left, ax.get_position().width * fw * length / metres, length, label, fs)
+    cax = _cax(fig, x, y, need, tall)
+    _scale(cax, style, left, ax.get_position().width * fw * length / metres, length, label, fs)
+    f.map["drawn"] = dict(ax=cax, left=left, style=style, per=_per_metre(f))
 
 
 def _under_map(f):

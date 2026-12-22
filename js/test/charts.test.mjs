@@ -275,3 +275,14 @@ test("a colour bar in its own row is centred, with No data to its right", async 
     assert.ok(Math.abs(off) < 3, `${off} off centre`);
   }
 });
+
+test("an inset goes under the scale bar when the corners are full", async () => {
+  for (const more of ["", ", height: 6", ", legend: null"]) {
+    const map = `june.map(toronto, {colour: "density", extent: [-79.48, 43.63, -79.32, 43.71], inset: toronto${more}})`;
+    assert.deepEqual((await draw(map)).problems, []);
+    const got = await page.evaluate(`(() => { const box = (e) => e.getBoundingClientRect(); const svg = box(document.querySelector("svg"));
+      const bar = box(document.querySelector('svg rect[stroke-width="0.5"]')); const inset = box(document.querySelector('svg path[stroke-width="0.25"]'));
+      return { under: inset.top - bar.bottom, left: inset.left - bar.left, inside: svg.bottom - inset.bottom }; })()`);
+    assert.ok(got.under > 0 && got.under < 20 && Math.abs(got.left) < 3 && got.inside > 0, `${more} ${JSON.stringify(got)}`);
+  }
+});
