@@ -652,14 +652,14 @@ def scale_bar(f, style):
         for a in under:
             q = a.get_position()
             a.set_position([q.x0 + p.x1 - x1, q.y0, q.width, q.height])
-        more = max(0, tall + 8 - room) / 72
+        more = max(0, tall + 10 - room) / 72
     else:
-        more = (tall + 4) / 72
+        more = (tall + 6) / 72
     if more:
         _reshape(f, 0 if f.map["fixed"] else more, more)
         fit(f)
     fh, p = fig.get_figheight() * 72, ax.get_position()
-    cax = _cax(fig, p.x0 * fw, p.y0 * fh - tall - 3, need, tall)
+    cax = _cax(fig, p.x0 * fw, p.y0 * fh - tall - 5, need, tall)
     metres = (ax.get_xlim()[1] - ax.get_xlim()[0]) * f.map["metre"]
     _scale(cax, style, left, wide * length / metres, length, label, fs)
 
@@ -724,7 +724,8 @@ def place_names(f, layers):
     r = fig.canvas.get_renderer()
     fs = mpl.rcParams["legend.fontsize"]
     px = fig.dpi / 72
-    box, gap = ax.bbox, 4 * px
+    stop = getattr(ax, "june_stopped", False)
+    box, gap = mpl.transforms.Bbox(ax.transData.transform([stop[:2], stop[2:]])) if stop else ax.bbox, 4 * px
     taken = [b.get_points().ravel() for name, b, kind in core._elements(fig, r) if b.overlaps(box) and kind == "box"]
     clear = lambda q: not any(q[0] - gap < t[2] and t[0] - gap < q[2] and q[1] - gap < t[3] and t[1] - gap < q[3]  # noqa: E731
                               for t in taken)
@@ -736,7 +737,7 @@ def place_names(f, layers):
         points = d["kind"] == "Point"
         at = d["where"] if points else g.geometry.apply(_middle) if d["kind"] == "Polygon" else g.geometry.representative_point()
         spots = ax.transData.transform(np.column_stack([at.x, at.y]))
-        per = box.width / (ax.get_xlim()[1] - ax.get_xlim()[0])
+        per = ax.bbox.width / (ax.get_xlim()[1] - ax.get_xlim()[0])
         rank = np.argsort(-(d["radii"] if points else g.geometry.length.to_numpy()), kind="stable")
         if points:
             taken += [(x - q * px, y - q * px, x + q * px, y + q * px) for (x, y), q in zip(spots, d["radii"])]

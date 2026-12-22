@@ -413,7 +413,10 @@ def _draw(rows, palettes, area, room, hidden, letters):
 
 
 def _row_height(drawn):
-    """The tallest chart, or more when titles and legends would leave the plot areas under 1.4 inches."""
+    """The tallest chart, or more when titles and legends would leave the plot areas under 1.4 inches. A map
+    already has the height its shape needs."""
+    if all(f.map for f, _ in drawn):
+        return max(h for _, h in drawn)
     space = [_margins(f) for f, _ in drawn]
     need = max(m[2] for m in space) + max(m[3] for m in space) + 1.4 + max(h - f.asked for f, h in drawn)
     return max(need, *(h for _, h in drawn))

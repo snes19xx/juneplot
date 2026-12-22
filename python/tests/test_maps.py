@@ -207,3 +207,14 @@ def test_class_bar_labels_fit_a_narrow_figure():
     f.fig.canvas.draw()
     boxes = [t.get_window_extent() for t in bar.get_xticklabels() if t.get_text()]
     assert all(a.x1 < b.x0 for a, b in zip(boxes, boxes[1:]))
+
+
+def test_a_zoomed_map_stays_cut_when_a_legend_needs_room(cells):
+    middle = (X + 2500, Y + 2500, X + 9500, Y + 5500)
+    f = june.map(cells, colour="kind", extent=middle)
+    _clean(f)
+    f.fig.canvas.draw()
+    shown = core.data_mask(f.fig, f.ax)
+    b = f.ax.bbox
+    top = shown[int(b.y1) - 12:int(b.y1) - 2, int(b.x0) + 5:int(b.x1) - 5]
+    assert np.diff(f.ax.get_ylim())[0] > 3600 and not top.any()

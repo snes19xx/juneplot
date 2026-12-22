@@ -865,6 +865,8 @@ def _room_for(ax, w_px, h_px):
         return spot
     fig = ax.figure
     c = _clear_pt() * fig.dpi / 72
+    if ax.get_label() == "june-map":
+        _stop_at_view(ax)
     for side in ("top", "right", "left", "bottom"):
         axis_name, i, corners = SIDES[side]
         axis = ax.xaxis if axis_name == "x" else ax.yaxis
@@ -906,6 +908,17 @@ def _room_for(ax, w_px, h_px):
             return spot
         _restore(fig, ax, set_, axis, saved)
     return None
+
+
+def _stop_at_view(ax):
+    """Cut a map at its present limits, so a band opened beside it doesn't show more of the map."""
+    if getattr(ax, "june_stopped", False):
+        return
+    (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+    ax.june_stopped = (x0, y0, x1, y1)
+    view = Rectangle((x0, y0), x1 - x0, y1 - y0, transform=ax.transData)
+    for a in (*ax.collections, *ax.images):
+        a.set_clip_path(view)
 
 
 def _freeze_ticks(axis, lim):
