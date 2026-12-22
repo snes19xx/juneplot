@@ -96,14 +96,14 @@ const REFUSED = {
   'june.dumbbell(orcas, {x: "pod", start: "year", end: "whales"})': /one row/,
   'june.use({colours: {categorical: "varsity"}})': /is a sequential palette/,
   'june.map("tracts.geojson")': /d3\.json/,
-  'june.map(neighbourhoods, {colour: "tres"})': /Did you mean "trees"/,
-  'june.map(neighbourhoods, {colour: "trees", north: "big"})': /meridian/,
-  'june.map(neighbourhoods, {colour: "trees", breaks: "equal"})': /quantiles/,
-  'june.map(neighbourhoods, {colour: "trees", legend: "sigma"})': /center:/,
-  'june.map(neighbourhoods, {size: "bird"})': /must hold numbers/,
+  'june.map(toronto, {colour: "densty"})': /Did you mean "density"/,
+  'june.map(toronto, {colour: "density", north: "big"})': /meridian/,
+  'june.map(toronto, {colour: "density", breaks: "equal"})': /quantiles/,
+  'june.map(toronto, {colour: "density", legend: "sigma"})': /center:/,
+  'june.map(toronto, {size: "name"})': /must hold numbers/,
   'june.map({type: "Point", coordinates: [630000, 4830000]})': /longitude and latitude/,
-  'june.overlay(june.map(neighbourhoods))': /two or more/,
-  'june.overlay(june.map(neighbourhoods), a())': /takes maps/,
+  'june.overlay(june.map(toronto))': /two or more/,
+  'june.overlay(june.map(toronto), a())': /takes maps/,
   'june.bar([{a: "x", b: "12"}], {x: "a", y: "b"})': /autoType/,
   'june.line(orcas, {x: "year", y: "whales", colour: "pod", legend: "ledger"})': /doesn't fit this chart/,
   'june.multipanel(a(), 3)': /takes june charts/,
@@ -127,9 +127,9 @@ const ANIMATED = {
   heatmap: `june.heatmap(snowpack, {x: "year", y: "range", value: "change", center: 0, labels: true, animate: true})`,
   dot: `june.dot(lizards, {x: "species", y: "temp", error: "ci", animate: true})`,
   barlabels: `june.bar(feeders, {x: "season", y: "visits", colour: "time", barlabels: true, animate: true})`,
-  map: `june.map(neighbourhoods, {colour: "trees", rotate: -18, outline: neighbourhoods, animate: true})`,
-  overlay: `june.overlay(june.map(neighbourhoods, {colour: "trees"}), june.map(nests, {size: "chicks"}), {animate: true})`,
-  routes: `june.map(routes, {colour: "kind", size: "riders", base: [neighbourhoods], animate: true})`,
+  map: `june.map(toronto, {colour: "density", rotate: -18, outline: toronto, animate: true})`,
+  overlay: `june.overlay(june.map(south_america), june.map(cities, {size: "population"}), {animate: true})`,
+  tracks: `june.map(hurricanes, {colour: "storm", size: "wind", base: [atlantic], animate: true})`,
   panels: `june.multipanel([a(), b()], [c()], {title: "Penguins and orcas", animate: true})`,
 };
 // the SVG without what only an animated chart carries, and without its serial number
@@ -217,8 +217,50 @@ test("rotate: turns the map anticlockwise, as in Python", async () => {
 });
 
 test("maps in a multipanel share one scale", async () => {
-  const same = await page.evaluate(`(() => { const half = (keep) => ({ type: "FeatureCollection", features: neighbourhoods.features.filter(keep) });
-    const m = june.multipanel(june.map(half((f, i) => i < 80), {colour: "trees"}), june.map(half((f, i) => i >= 80), {colour: "trees"}));
+  const same = await page.evaluate(`(() => { const half = (keep) => ({ type: "FeatureCollection", features: toronto.features.filter(keep) });
+    const m = june.multipanel(june.map(half((f, i) => i < 80), {colour: "density"}), june.map(half((f, i) => i >= 80), {colour: "density"}));
     const [a, b] = m.june.cells.map((c) => c.l.spec.scale.edges.join()); return a === b && june.check(m).length === 0; })()`);
   assert.equal(same, true);
+});
+
+const furniture = (code) => page.evaluate(`(() => { const c = ${code}; const cells = c.june.cells.map((q) => q.l);
+  return { arrows: cells.map((l) => l.spots.filter((q) => q.legend.north).length), bars: cells.map((l) => (l.bar ? 1 : 0)), clean: june.check(c).length === 0 }; })()`);
+
+test("panels of one place share a north arrow and a scale bar", async () => {
+  const map = (more = "") => `june.map(toronto, {colour: "density", rotate: -18${more}})`;
+  assert.deepEqual(await furniture(`june.multipanel(${map()}, ${map()})`), { arrows: [0, 1], bars: [1, 0], clean: true });
+  assert.deepEqual(await furniture(`june.multipanel([${map()}], [${map()}])`), { arrows: [1, 0], bars: [0, 1], clean: true });
+  assert.deepEqual(await furniture(`june.multipanel(${map(', north: "star"')}, june.map(italy))`), { arrows: [1, 0], bars: [1, 1], clean: true });
+});
+
+test("a base the data spread across is shown whole, a larger one is cropped", async () => {
+  const [shape, whole, near] = await page.evaluate(`(() => { const of = (m) => m.june.spec.map.shape;
+    const some = { type: "FeatureCollection", features: cities.features.filter((f) => f.geometry.coordinates[1] < -30) };
+    return [of(june.map(south_america)), of(june.map(cities, {base: [south_america]})), of(june.map(some, {base: [south_america]}))]; })()`);
+  assert.ok(Math.abs(whole / shape - 1) < 0.05, `${whole} for ${shape}`);
+  assert.ok(near < 0.8 * shape);
+});
+
+test("columns named by one legend_title share a legend", async () => {
+  const code = (more) => `june.multipanel(june.map(africa, {colour: "life_1990"}), june.map(africa, {colour: "life_2023"}), {legend: "classbar"${more}})`;
+  assert.match((await draw(code(""))).error, /legend_title:/);
+  assert.equal((await draw(code(', legend_title: "Years"'))).error, undefined);
+});
+
+test("the scale bar starts at the map's leftmost point and tucks under it", async () => {
+  // two squares: one up at the left, one down at the right
+  const got = await page.evaluate(`(() => { const at = (x, y) => ({ type: "Feature", properties: {}, geometry: { type: "Polygon",
+      coordinates: [[[x, y], [x, y + 0.2], [x + 0.2, y + 0.2], [x + 0.2, y], [x, y]]] } });
+    document.body.replaceChildren(june.map({ type: "FeatureCollection", features: [at(-79.6, 43.7), at(-79.4, 43.5)] }, { height: 4 }));
+    const [a, b] = [...document.querySelectorAll('svg path[stroke-linejoin="round"]')].map((e) => e.getBoundingClientRect());
+    const bar = document.querySelector('svg rect[stroke-width="0.5"]').getBoundingClientRect();
+    return { off: bar.left - a.left, under: bar.top - a.bottom, above: b.bottom - bar.bottom }; })()`);
+  assert.ok(Math.abs(got.off) < 2 && got.under > 0 && got.above > 0, JSON.stringify(got));
+});
+
+test("a small map gets the plain scale bar", async () => {
+  for (const [more, plain] of [["", 0], [', width: "half"', 1], [', width: "half", scalebar: "hairline"', 0], [', scalebar: "plain"', 1]]) {
+    assert.deepEqual((await draw(`june.map(italy, {colour: "elevation"${more}})`)).problems, []);
+    assert.equal(await page.locator("svg .june-scale").count(), plain, more);
+  }
 });

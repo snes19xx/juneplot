@@ -14,7 +14,8 @@ from . import core
 
 RASTERS = (".tif", ".tiff", ".vrt", ".img", ".asc")
 NORTH = ("arrow", "half_dart", "tilted_dart", "paper_plane", "star", "meridian")
-SCALEBARS = ("alternating", "hairline", "double")
+SCALEBARS = ("alternating", "hairline", "double", "plain")
+SMALL = 4.0  # inches; narrower maps get the plain scale bar
 NO_DATA = "No data"
 
 
@@ -204,8 +205,11 @@ def _compose(layers, frame, title, width, height):
     f.layers, f.frame = layers, frame
     f.map = dict(fixed=height is not None, metre=fr.metre, tallest=1.15)
 
+    under = []
     for k, g in enumerate(_listed(frame["base"])):
-        _draw_base(ax, fr.place(_vector(g, "base")), k)
+        g = fr.place(_vector(g, "base"))
+        _draw_base(ax, g, k)
+        under.append(g.total_bounds)
     drawn, specs, bounds = [], [], []
     for i, la in enumerate(layers):
         if i in rasters:
@@ -222,9 +226,15 @@ def _compose(layers, frame, title, width, height):
 
     b = np.array(bounds)
     x0, y0, x1, y1 = b[:, 0].min(), b[:, 1].min(), b[:, 2].max(), b[:, 3].max()
+    for a in under:
+        # a base the data spread across is shown whole; a larger one is cropped to the data
+        if x1 - x0 > (a[2] - a[0]) / 2 and y1 - y0 > (a[3] - a[1]) / 2:
+            x0, y0, x1, y1 = min(x0, a[0]), min(y0, a[1]), max(x1, a[2]), max(y1, a[3])
     if frame["extent"] is not None:
         x0, y0, x1, y1 = _extent(frame["extent"], shapes.get(0, None) if 0 in shapes else rasters[0].corners, fr)
     pad = 0.015 * max(x1 - x0, y1 - y0) or 1.0
+    f.map |= dict(wide=x1 - x0, north=(north, fr.rotate) if north else None, bar=bar,
+                  place=(fr.crs.to_wkt(), fr.rotate, *(round(v / pad) for v in (x0, y0, x1, y1)), round(pad, 6)))
     ax.set_xlim(x0 - pad, x1 + pad)
     ax.set_ylim(y0 - pad, y1 + pad)
     if title:
@@ -248,8 +258,8 @@ def _furniture(frame, fr):
     north = "arrow" if north is True else north
     if north and str(north).lower().replace(" ", "_") not in NORTH:
         raise C.JuneError(f"north='{north}': use {', '.join(repr(n) for n in NORTH)}, True or False")
-    bar = "alternating" if bar is True else bar
-    if bar and str(bar).lower() not in SCALEBARS:
+    bar = "auto" if bar is True else bar
+    if bar and str(bar).lower() not in (*SCALEBARS, "auto"):
         raise C.JuneError(f"scalebar='{bar}': use {', '.join(repr(n) for n in SCALEBARS)}, True or False")
     # one scale does not hold across a world map
     return (str(north).lower().replace(" ", "_") if north else None), (str(bar).lower() if bar and not fr.world else None)
@@ -302,9 +312,9 @@ def _lines(ax, geoms, zorder, gid=None, **kw):
 
 def _draw_base(ax, g, k):
     kind = _kind(g)
-    shade = _mix((0.07, 0.12, 0.17)[k % 3])
+    shade = _mix((0.1, 0.15, 0.2)[k % 3])
     if kind == "Polygon":
-        _polygons(ax, g.geometry, [shade] * len(g), "none", 0, 0.5 + 0.01 * k, "juneplot-base")
+        _polygons(ax, g.geometry, [shade] * len(g), mpl.rcParams["axes.facecolor"], 0.5, 0.5 + 0.01 * k, "juneplot-base")
     elif kind == "LineString":
         _lines(ax, g.geometry, 0.6 + 0.01 * k, "juneplot-base", color=_mix(0.22), lw=0.5)
     else:
@@ -628,46 +638,112 @@ def inset(f, layer, fr):
 
 
 def scale_bar(f, style):
-    """The scale bar just under the map at the left. A legend under the map moves to the right end of the same
-    band when both fit."""
+    """The scale bar, its left end at the map's leftmost point, in the space under the map there. A legend under the
+    map moves to the right when the bar needs part of its band."""
     fig, ax = f.fig, f.ax
     fs = mpl.rcParams["legend.fontsize"]
     fw, fh = fig.get_size_inches() * 72
+    if style == "auto":
+        style = "plain" if fw < SMALL * 72 else "alternating"
     p = ax.get_position()
     wide = p.width * fw
     metres = (ax.get_xlim()[1] - ax.get_xlim()[0]) * f.map["metre"]
-    length, label = _round_length(0.26 * metres)
-    long = wide * length / metres
-    left = 0.6 * fs
-    need = left + long + C._text_in(label, fs) * 36 + 4
-    tall = (3.1 if style == "double" else 1.9) * fs + 4
+    length, label = _round_length(0.28 * f.map["wide"] * f.map["metre"])
+    plain = style == "plain"
+    while wide * length / metres < (16 if plain else C._text_in(f"0{label}", fs) * 36 + 8):
+        length, label = _round_length(2.5 * length)  # room for both numbers
+    left = 0 if plain else 0.6 * fs
+    need = left + wide * length / metres + C._text_in(label, fs) * (72 if plain else 36) + (6 if plain else 4)
+    tall = 1.1 * fs if plain else (3.1 if style == "double" else 1.9) * fs + 4
+    x, y = _under_the_left(f, left, need, tall)
+    below = p.y0 * fh - y
     under = [a for a in fig.axes if a is not ax and a.get_label() == "juneplot-legend" and a.get_position().y1 <= p.y0]
     x0 = x1 = 0
+    free = p.y0 * fh - 4
     if under:
         fig.canvas.draw()
         drawn = [a.get_tightbbox() for a in under]
+        free = p.y0 * fh - max(b.y1 for b in drawn) * 72 / fig.dpi - 8
         x0, x1 = min(b.x0 for b in drawn) / fig.bbox.width, max(b.x1 for b in drawn) / fig.bbox.width
-    room = p.y0 * fh
-    if under and need + 24 + (x1 - x0) * fw <= wide:
-        for a in under:
-            q = a.get_position()
-            a.set_position([q.x0 + p.x1 - x1, q.y0, q.width, q.height])
-        more = max(0, tall + 10 - room) / 72
-    else:
-        more = (tall + 6) / 72
-    if more:
-        _reshape(f, 0 if f.map["fixed"] else more, more)
-        fit(f)
-    fh, p = fig.get_figheight() * 72, ax.get_position()
-    cax = _cax(fig, p.x0 * fw, p.y0 * fh - tall - 5, need, tall)
+    beside = below > 0 and under and x + need + 24 + (x1 - x0) * fw <= p.x1 * fw
+    # at the right end beside the bar, otherwise in line with it
+    move = p.x1 - x1 if beside else min((x + left) / fw - x0, p.x1 - x1)
+    for a in under:
+        q = a.get_position()
+        a.set_position([q.x0 + move, q.y0, q.width, q.height])
+    if below > 0:
+        if beside:
+            more = max(0, below + 5 - p.y0 * fh) / 72
+        else:
+            more = max(0, below - free) / 72
+        if more:
+            _reshape(f, 0 if f.map["fixed"] else more, more)
+            fit(f)
+            x, y = _under_the_left(f, left, need, tall)
     metres = (ax.get_xlim()[1] - ax.get_xlim()[0]) * f.map["metre"]
-    _scale(cax, style, left, wide * length / metres, length, label, fs)
+    _scale(_cax(fig, x, y, need, tall), style, left, ax.get_position().width * fw * length / metres, length, label, fs)
+
+
+def _under_the_left(f, left, w, h):
+    """Lower-left corner, in points, of a w x h box whose bar starts `left` points in: as high as the map leaves
+    room, within the lower third of the map."""
+    fig, ax = f.fig, f.ax
+    base = [a for a in ax.get_children() if a.get_gid() == "juneplot-base"]
+    for a in base:
+        a.set_gid(None)
+    b, px = ax.bbox, fig.dpi / 72
+    seen = core.data_mask(fig, ax)[max(0, int(b.y0)):int(b.y1), max(0, int(b.x0)):int(b.x1)]
+    for a in base:
+        a.set_gid("juneplot-base")
+    across, up = np.flatnonzero(seen.any(axis=0)), np.flatnonzero(seen.any(axis=1))
+    x = across[0] - left * px
+    rows = seen[:, max(0, int(x - 4 * px)):int(x + (w + 4) * px)].any(axis=1)
+    gap, tall = 6 * px, h * px
+    top = up[0] + (up[-1] - up[0]) / 3
+    while rows[max(0, int(top - tall - 2 * px)):max(0, int(top + gap))].any():
+        top -= 1
+    return (b.x0 + x) / px, (b.y0 + top - tall) / px
 
 
 def north_arrow(f, style, rotate):
-    """The north arrow in an empty corner, in a box 24 pt wide, turned with the map."""
-    h = 40 + mpl.rcParams["legend.fontsize"]
-    core.north_arrow(_corner_axes(f, 24, h), xy=(0.5, 17 / h), size=30 / h, style=style, rotation=-rotate)
+    """The north arrow, turned with the map: in an empty corner, otherwise at the top right beside the title."""
+    w, h = 18, 26 + mpl.rcParams["legend.fontsize"]
+    fig, ax = f.fig, f.ax
+    if C._corner(ax, w * fig.dpi / 72, h * fig.dpi / 72) is None and _beside_title(f, w):
+        fh, p = fig.get_figheight() * 72, ax.get_position()
+        more = p.y1 * fh + 1 + h - (fh - 4)
+        if more > 0:
+            _raise_top(f, more / 72)
+            fh, p = fig.get_figheight() * 72, ax.get_position()
+        cax = _cax(fig, p.x1 * fig.get_figwidth() * 72 - w, p.y1 * fh + 1, w, h)
+    else:
+        cax = _corner_axes(f, w, h)
+    core.north_arrow(cax, xy=(0.5, 11.5 / h), size=20 / h, style=style, rotation=-rotate)
+
+
+def _beside_title(f, w):
+    """Whether w points are free above the map, to the right of its title and any legend there."""
+    fig, ax = f.fig, f.ax
+    fig.canvas.draw()
+    drawn = [ax.title.get_window_extent()] if ax.get_title() else []
+    drawn += [leg.get_window_extent() for leg in fig.legends]
+    return all(b.x1 < ax.bbox.x1 - (w + 8) * fig.dpi / 72 for b in drawn)
+
+
+def _raise_top(f, more):
+    """Leave `more` inches above the map. The figure grows, or the map shrinks when its height is fixed."""
+    fig, ax = f.fig, f.ax
+    fh, p = fig.get_figheight(), ax.get_position()
+    new = fh if f.map["fixed"] else fh + more
+    boxes = [(a, a.get_position()) for a in fig.axes if a is not ax]
+    top = p.y1 * fh - (more if f.map["fixed"] else 0)
+    fig.set_figheight(new)
+    if C._panel and not f.map["fixed"]:
+        C._panel["asked"] += more
+    fig.subplots_adjust(left=p.x0, right=p.x1, bottom=p.y0 * fh / new, top=top / new)
+    for a, q in boxes:
+        a.set_position([q.x0, q.y0 * fh / new, q.width, q.height * fh / new])
+    fit(f)
 
 
 def _round_length(metres):
@@ -679,6 +755,10 @@ def _round_length(metres):
 
 def _scale(cax, style, x, long, length, label, fs):
     ink, y = C._ink(), 2 if style != "double" else 1.45 * fs
+    if style == "plain":
+        cax.plot([x, x + long], [0.5 * fs] * 2, color=ink, lw=1, solid_capstyle="butt")
+        C._key_text(cax, x + long + 5, 0.18 * fs, label, color=ink)
+        return
     if style == "alternating":
         for i in range(4):
             cax.add_patch(Rectangle((x + i * long / 4, y), long / 4, 3.4, facecolor=ink if i % 2 == 0 else mpl.rcParams["axes.facecolor"],
@@ -757,7 +837,7 @@ def place_names(f, layers):
                 continue
             for x0, y0 in tries:
                 q = (x0, y0, x0 + w, y0 + h)
-                if q[0] > box.x0 and q[2] < box.x1 and q[1] > box.y0 and q[3] < box.y1 and clear(q):
+                if q[0] > box.x0 + gap and q[2] < box.x1 - gap and q[1] > box.y0 + gap and q[3] < box.y1 - gap and clear(q):
                     ax.text(*ax.transData.inverted().transform((x0, y0 + 0.18 * h)), names[i], ha="left", va="baseline", fontsize=fs, color=colour, zorder=9)
                     taken.append(q)
                     texts.append(names[i][:30])

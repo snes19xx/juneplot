@@ -834,6 +834,16 @@ def _corner(ax, w_px, h_px, corners=CORNERS):
     """Axes-fraction lower-left corner of a w x h px box in the first empty corner, with _clear_pt() of
     space between it and the data, the axes edge and any legend already placed. None if all are taken."""
     fig = ax.figure
+    base = [a for a in ax.get_children() if a.get_gid() == "juneplot-base"]
+    if base and corners == CORNERS:
+        # a corner clear of the grey base comes first
+        for a in base:
+            a.set_gid(None)
+        spot = _corner(ax, w_px, h_px)
+        for a in base:
+            a.set_gid("juneplot-base")
+        if spot:
+            return spot
     mask = core.data_mask(fig, ax).copy()
     fig.canvas.draw()
     r = fig.canvas.get_renderer()
@@ -1463,7 +1473,7 @@ def _as_panel(f, specs):
     title = f"{_panel['letter'] or ''} {ax.get_title()}".strip()
     ax.set_title(_wrapped(title, f.fig.get_figwidth() - 0.2, mpl.rcParams["axes.titlesize"]))
     kind = lambda sp: ("scale" if "classes" in sp else "circles" if "sizes" in sp  # noqa: E731
-                       else "key" if "cmap" in sp or sp["style"] == "direct" else None)
+                       else "key" if "cmap" in sp or sp["style"] == "direct" else sp["style"])
     return [sp for sp in specs if kind(sp) not in _panel["hide"]]
 
 

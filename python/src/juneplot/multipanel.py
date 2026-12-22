@@ -117,6 +117,7 @@ def multipanel(*charts, title=None, legend="auto", legend_title=None, xlabel=Non
     given = [f for row in rows for f in row]
     style = _style(legend)
     plan = _plan(given, style, legend_title)
+    plan["hide"] = [h + more for h, more in zip(plan["hide"], _one_arrow_and_bar(rows))]
 
     w = _width(width)
     body = mpl.rcParams["font.size"]
@@ -270,6 +271,26 @@ def _plan(given, style, legend_title):
     return plan
 
 
+def _one_arrow_and_bar(rows):
+    """The furniture each panel leaves out. Maps turned the same way share the north arrow of the last map in the first
+    row; maps of one place at one size share the scale bar of the first map in the last row."""
+    cells = [(f, r, len(row)) for r, row in enumerate(rows) for f in row]
+    out = [()] * len(cells)
+    for part in ("north", "scalebar"):
+        groups = {}
+        for i, (f, r, n) in enumerate(cells):
+            if f.map and f.map["north" if part == "north" else "bar"]:
+                same = f.map["north"] if part == "north" else (f.map["bar"], f.map["place"], n)
+                groups.setdefault(same, []).append(i)
+        for same in groups.values():
+            row = (min if part == "north" else max)(cells[i][1] for i in same)
+            there = [i for i in same if cells[i][1] == row]
+            keep = there[-1] if part == "north" else there[0]
+            for i in same:
+                out[i] += () if i == keep else (part,)
+    return out
+
+
 def _one_palette(fs, given, plan):
     """One colour per category over all of fs, written into the plan; returns {category: colour}."""
     names, asked, pins = [], None, {}
@@ -294,9 +315,9 @@ def _one_palette(fs, given, plan):
 def _one_scale(fs, kind, legend_title):
     """One set of classes, or one continuous range, over the values of every chart in fs."""
     cols = list(dict.fromkeys(f.scale["column"] for f in fs))
-    if len(cols) > 1:
-        raise C.JuneError(f"one legend needs one variable, but the panels are coloured by {', '.join(cols)}; "
-                          "use legend='each'")
+    if len(cols) > 1 and legend_title is None:
+        raise C.JuneError(f"one legend needs one variable, but the panels are coloured by {', '.join(cols)}; use legend='each', "
+                          "or name what they share with legend_title=")
     centres = {f.scale["center"] for f in fs}
     if len(centres) > 1:
         raise C.JuneError("one legend needs the same center= on every chart; use legend='each' to keep them apart")

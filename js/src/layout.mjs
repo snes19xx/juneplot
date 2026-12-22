@@ -80,8 +80,24 @@ function corner(legend, { x0, y0, x1, y1 }, marks, placed) {
   const spots = [[x1 - c - w, y0 + c], [x0 + c, y0 + c], [x1 - c - w, y1 - c - h], [x0 + c, y1 - c - h]];
   return spots.find(([x, y]) => {
     const box = [x - c, y - c, x + w + c, y + h + c];
-    return !taken(box, marks) && !taken(box, { boxes: placed });
-  }) ?? null;
+    return !taken(box, marks) && !taken(box, { boxes: placed }) && !(marks.base ?? []).some((b) => taken(box, b));
+  }) ?? (marks.base?.length ? corner(legend, { x0, y0, x1, y1 }, { ...marks, base: null }, placed) : null);
+}
+
+/** Where a scale bar goes: its left end at the map's leftmost point, as high under the map as there is room, within the
+ *  lower third of the map. */
+function underTheLeft(bar, { x0, y0, x1, y1 }, marks) {
+  const all = [marks, ...(marks.base ?? [])];
+  const dots = (marks.dots ?? []).filter(([,, r]) => r);
+  const points = all.flatMap((m) => [...(m.lines ?? []), ...(m.areas ?? [])].flat())
+    .concat(dots.flatMap(([x, y, r]) => [[x - r, y - r], [x + r, y + r]])).filter(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+  // a map cropped by its frame starts at the frame
+  const cut = all.some((m) => [...(m.lines ?? []), ...(m.areas ?? [])].some((l) => d3.pairs(l).some(([p, q]) => crosses(p, q, x0 - 1, y0, x0, y1))));
+  const x = (cut || !points.length ? x0 : d3.min(points, (p) => p[0])) - bar.left;
+  const [high, low] = [d3.min(points, (p) => p[1]) ?? y0, d3.max(points, (p) => p[1]) ?? y1];
+  let y = low - (low - high) / 3;
+  while (y < y1 + 6 && all.some((m) => taken([x - 4, y - 6, x + bar.w + 4, Math.min(y1, y + bar.h + 2)], m))) y += 1;
+  return [x, y];
 }
 
 // layout
@@ -98,6 +114,7 @@ function framedLegends(spec, legend, hide, width) {
   }
   if (spec.circles && !hide.includes("circles")) out.push([circlesLegend(spec.circles)]);
   for (const l of spec.framed ?? []) {
+    if (l.north && hide.includes("north")) continue;
     if (l.keep || !hide.includes("circles")) out.push([l.sized ? { ...l, ...l.sized(width) } : l]);
   }
   if (spec.stats?.length) out.push([statsLegend(spec.stats)]);
@@ -128,6 +145,8 @@ export function layout(spec, w, h, panel = null) {
   const legend = hide.includes("key") ? null : spec.legend;
   const c = clear();
   const bands = [];
+  let barBelow = 0;  // how far the scale bar reaches under the map
+  let beside = null;  // a north arrow at the top right, level with the title
 
   let m = { left: 40, right: 10, top: 20, bottom: 30 };
   let out;
@@ -146,9 +165,10 @@ export function layout(spec, w, h, panel = null) {
       else y.lim = spec.fitValue(ph, pw);
     }
     if (spec.map) [x.lim, y.lim] = widened(spec.map.box, pw, ph);
-    const bar = spec.map?.bar ? scaleBar(spec.map.bar, pw, ((x.lim[1] - x.lim[0]) * spec.map.metres) / spec.map.stretch) : null;
+    const metres = spec.map ? spec.map.metres / spec.map.stretch : 1;
+    const bar = spec.map?.bar && !hide.includes("scalebar") ? scaleBar(spec.map.bar, pw, (x.lim[1] - x.lim[0]) * metres, (spec.map.box[0][1] - spec.map.box[0][0]) * metres) : null;
     const under = scaleKey && !scaleKey.side ? scaleKey : null;
-    const together = bar && under && bar.w + 24 + under.w <= pw;
+    const together = barBelow > 0 && under && bar.w + 24 + under.w <= pw;
     const [tx, ty] = [axisTicks(x, pw), axisTicks(y, ph)];
     const sx = d3.scaleLinear(x.lim, [m.left, m.left + pw]);
     const fit = panel || spec.bare ? fitLabels(tx, sx, !!x.names, small) : { lines: tx.labels.map((t) => [t]), turn: 0 };
@@ -164,9 +184,10 @@ export function layout(spec, w, h, panel = null) {
     const next = {
       left: (spec.map ? pad : Math.max(pad + (parts(ylabel).length ? 1.25 * s + 3 : 0) + yWide + 3.5, pad + lean)) + more.left,
       right: pad + Math.max(0, over, names) + (scaleKey?.side ? scaleKey.w + 18 : 0) + more.right,
-      top: pad + (title.length ? title.length * 1.2 * titleSize + 6 : 0.4 * small) + (inline ? inline.h + 6 : 0) + banded + more.top,
+      top: Math.max(pad + (title.length ? title.length * 1.2 * titleSize + 6 : 0.4 * small) + (inline ? inline.h + 6 : 0), beside ? beside.h + 5 : 0)
+        + banded + more.top,
       bottom: pad + (spec.map ? 0 : 3.5) + labelTall + (parts(xlabel).length ? 1.4 * s + 2 : 0)
-        + (together ? Math.max(under.h, bar.h) + 8 : (bar ? bar.h + 4 : 0) + (under ? under.h + (spec.map ? 10 : 14) : 0)) + more.bottom,
+        + (together ? Math.max(under.h, barBelow) + 8 : (barBelow ? barBelow + 4 : 0) + (under ? under.h + (spec.map ? 10 : 14) : 0)) + more.bottom,
     };
     const settled = Object.keys(m).every((k) => Math.abs(m[k] - next[k]) < 0.05);
     m = next;
@@ -176,10 +197,20 @@ export function layout(spec, w, h, panel = null) {
     const marks = spec.occupied?.(d3.scaleLinear(x.lim, [area.x0, area.x1]), d3.scaleLinear(y.lim, [area.y1, area.y0])) ?? {};
     const spots = [];
     let opened = false;
+    const barAt = bar && underTheLeft(bar, area, marks);
+    const barBox = bar ? [[barAt[0], barAt[1], barAt[0] + bar.w, barAt[1] + bar.h]] : [];
+    if (bar) {
+      const reach = Math.max(0, barAt[1] + bar.h - area.y1);
+      if (Math.abs(reach - barBelow) > 0.05) [barBelow, opened] = [reach, true];
+    }
     framedLegends(spec, legend, hide, area.x1 - area.x0).forEach((shapes, i) => {
       const band = bands.find((b) => b.i === i);
       if (band) return;
-      const placed = spots.map(({ at, legend: l }) => [at[0], at[1], at[0] + l.w, at[1] + l.h]);
+      const placed = [...barBox, ...spots.map(({ at, legend: l }) => [at[0], at[1], at[0] + l.w, at[1] + l.h])];
+      if (beside && shapes[0].north) {
+        spots.push({ at: [area.x1 - beside.w, area.y0 - banded - 1 - beside.h], legend: beside });
+        return;
+      }
       for (const shape of shapes) {
         const at = corner(shape, area, marks, placed);
         if (at) {
@@ -187,7 +218,10 @@ export function layout(spec, w, h, panel = null) {
           return;
         }
       }
-      if (pass) {
+      const over = Math.max(inline?.w ?? 0, ...title.map((t) => textWidth(t, titleSize)));
+      if (pass && shapes[0].north && (area.x0 + area.x1 + over) / 2 < area.x1 - shapes[0].w - 8) {
+        [beside, opened] = [shapes[0], true];
+      } else if (pass) {
         bands.push({ i, legend: shapes.find((l) => l.w + 2 * c <= area.x1 - area.x0) ?? shapes.at(-1) });
         opened = true;
       }
@@ -198,7 +232,7 @@ export function layout(spec, w, h, panel = null) {
       spots.push({ at: [area.x1 - c - b.legend.w, top + c], legend: b.legend });
     }
     out = { spec, w, h: tall, m, x, y, tx, ty, fit, title, titleSize, xlabel, ylabel, legend, inline, labelTall, more, spots, scaleKey,
-      banded, bar, together };
+      banded, bar, barAt, together };
     if (settled && !opened && pass > 1) break;
   }
   return out;
@@ -234,7 +268,8 @@ export function paint(sheet, l, x0, y0) {
     move.grow(axis(`M${left},${bottom}V${top}`), "Y", 0, bottom, 0, 0.6);
     move.grow(axis(`M${left},${bottom}H${right}`), "X", left, 0, 0, 0.6);
   }
-  spec.over?.(sheet, sx, sy, move, l.spots.map(({ at, legend: k }) => [x0 + at[0], y0 + at[1], x0 + at[0] + k.w, y0 + at[1] + k.h]));
+  spec.over?.(sheet, sx, sy, move, [...l.spots, ...(l.bar ? [{ at: l.barAt, legend: l.bar }] : [])]
+    .map(({ at, legend: k }) => [x0 + at[0], y0 + at[1], x0 + at[0] + k.w, y0 + at[1] + k.h]));
 
   const tick = { size: small, fill: style.muted, kind: "tick" };
   fit.lines.forEach((lines, i) => {
@@ -258,9 +293,9 @@ export function paint(sheet, l, x0, y0) {
   for (const { at, legend } of l.spots) {
     legend.paint(sheet, x0 + at[0], y0 + at[1], legend, corners)?.forEach?.((el) => move.fade(el, 1.2));
   }
-  l.bar?.paint(sheet, left, bottom + 3, move);
+  l.bar?.paint(sheet, x0 + l.barAt[0], y0 + l.barAt[1], move);
   if (l.scaleKey?.side) l.scaleKey.paint(sheet, x0 + w - 0.5 * s - l.scaleKey.w, Math.max(y0 + 7, (top + bottom - l.scaleKey.h) / 2));
-  else if (l.scaleKey) l.scaleKey.paint(sheet, l.together ? right - l.scaleKey.w : left, y0 + h - 5 - l.scaleKey.h);
+  else if (l.scaleKey) l.scaleKey.paint(sheet, l.bar ? Math.min(right - l.scaleKey.w, l.together ? Infinity : x0 + l.barAt[0] + l.bar.left) : left, y0 + h - 5 - l.scaleKey.h);
 }
 
 function direct(sheet, ends, sx, sy, move) {

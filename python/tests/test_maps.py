@@ -218,3 +218,65 @@ def test_a_zoomed_map_stays_cut_when_a_legend_needs_room(cells):
     b = f.ax.bbox
     top = shown[int(b.y1) - 12:int(b.y1) - 2, int(b.x0) + 5:int(b.x1) - 5]
     assert np.diff(f.ax.get_ylim())[0] > 3600 and not top.any()
+
+
+def _drawn(f, what):
+    """How many scale bars or north arrows each panel has."""
+    gid = "juneplot-furniture:north arrow"
+    if what == "north":
+        return [sum(any((a.get_gid() or "").startswith(gid) for a in ax.get_children()) for ax in p.fig.axes) for p in f.panels]
+    return [sum(any(t.get_text().endswith(" km") for t in ax.texts) for ax in p.fig.axes) for p in f.panels]
+
+
+def test_panels_of_one_place_share_an_arrow_and_a_scale_bar(cells):
+    make = lambda **kw: june.map(cells, colour="n", rotate=-18, **kw)  # noqa: E731
+    f = june.multipanel(make(), make())
+    assert (_drawn(f, "north"), _drawn(f, "bar"), f.check()) == ([0, 1], [1, 0], [])
+    f = june.multipanel([make()], [make()])
+    assert (_drawn(f, "north"), _drawn(f, "bar"), f.check()) == ([1, 0], [0, 1], [])
+    f = june.multipanel(make(north="star"), make())
+    assert _drawn(f, "north") == [1, 1]
+
+
+def test_a_base_the_data_spread_across_is_shown_whole(stops, cells):
+    land = gpd.GeoSeries([box(X - 1000, Y - 1000, X + 13_000, Y + 9000)], crs=26917)
+    f = june.map(stops, base=[land])
+    assert f.ax.get_xlim()[0] < X - 1000 and f.ax.get_ylim()[1] > Y + 9000
+    f = june.map(stops, base=[land.buffer(60_000)])
+    assert f.ax.get_xlim()[0] > X - 1000
+
+
+def test_the_scale_bar_stays_under_a_map_in_a_taller_figure(cells):
+    f = june.map(cells, colour="kind", height=7)
+    bar = next(ax for ax in f.fig.axes if any(t.get_text().endswith(" km") for t in ax.texts))
+    low = f.ax.transData.transform((X, Y))[1]
+    assert 0 < (low - bar.bbox.y1) * 72 / f.fig.dpi < 12
+
+
+def test_one_legend_title_joins_two_columns(cells):
+    make = lambda: (june.map(cells, colour="n"), june.map(cells, colour="m"))  # noqa: E731
+    with pytest.raises(june.JuneError, match="legend_title="):
+        june.multipanel(*make(), legend="classbar")
+    assert june.multipanel(*make(), legend="classbar", legend_title="Count").check() == []
+
+
+def test_the_scale_bar_starts_at_the_map_and_tucks_under_it(cells):
+    # without its lower left quarter, and narrower than the figure
+    f = june.map(cells[~((cells.n % 6 < 3) & (cells.n < 12))], colour="kind", height=4)
+    bar = next(ax for ax in f.fig.axes if any(t.get_text().endswith(" km") for t in ax.texts))
+    f.fig.canvas.draw()
+    start = min(p.get_window_extent().x0 for p in bar.patches)
+    (left, low), (_, step) = f.ax.transData.transform([(X, Y), (X, Y + 2 * CELL)])
+    assert abs(start - left) * 72 / f.fig.dpi < 2
+    assert low < bar.bbox.y0 and bar.bbox.y1 < step
+    assert f.check() == []
+
+
+def test_a_small_map_gets_the_plain_scale_bar(cells):
+    def numbers(f):
+        return [t.get_text() for ax in f.fig.axes for t in ax.texts if t.get_text() == "0" or t.get_text().endswith(" km")]
+    assert len(numbers(june.map(cells, colour="kind"))) == 2
+    assert len(numbers(june.map(cells, colour="kind", width="half"))) == 1
+    f = june.map(cells, colour="kind", width="half", scalebar="hairline")
+    assert len(numbers(f)) == 2
+    _clean(f)

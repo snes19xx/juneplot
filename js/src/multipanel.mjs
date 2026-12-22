@@ -15,6 +15,7 @@ const KEYS = ["inline", ...FRAMED];
 export function arrange(rows, o, w) {
   const s = style.size;
   const { specs, hide, key, scale } = share(rows.flat().map((f) => f.june.spec), o);
+  oneArrowAndBar(rows, specs).forEach((more, i) => hide[i].push(...more));
   const xlabel = o.xlabel ? [o.xlabel, o.xunit ?? (o.ylabel ? null : o.unit)] : "";
   const ylabel = o.ylabel ? [o.ylabel, o.yunit ?? o.unit] : "";
   const left = PAD + (ylabel ? 1.25 * s + 5 : 0);
@@ -45,7 +46,8 @@ export function arrange(rows, o, w) {
   lay();
   let tall = rows.map((_, r) => {
     const row = cells.filter((c) => c.r === r);
-    return Math.max(d3.max(row, (c) => c.l.h), most(row[0], "r", "top") + most(row[0], "r", "bottom") + 100.8);
+    const high = d3.max(row, (c) => c.l.h);
+    return row.every((c) => c.spec.map) ? high : Math.max(high, most(row[0], "r", "top") + most(row[0], "r", "bottom") + 100.8);
   });
   if (o.height) {
     const room = o.height * 72 - top - bottom - GAP * (rows.length - 1);
@@ -85,6 +87,23 @@ export function arrange(rows, o, w) {
     }
     return moves;
   } };
+}
+
+/** The furniture each panel leaves out. Maps turned the same way share the north arrow of the last map in the first row;
+ *  maps of one place at one size share the scale bar of the first map in the last row. */
+function oneArrowAndBar(rows, specs) {
+  const cells = rows.flatMap((row, r) => row.map(() => ({ r, n: row.length }))).map((c, i) => ({ ...c, i, map: specs[i].map }));
+  const out = cells.map(() => []);
+  for (const part of ["north", "scalebar"]) {
+    const has = cells.filter((c) => (part === "north" ? c.map?.north : c.map?.bar));
+    for (const [, same] of d3.groups(has, (c) => (part === "north" ? c.map.north : `${c.n} ${c.map.place}`))) {
+      const row = (part === "north" ? d3.min : d3.max)(same, (c) => c.r);
+      const there = same.filter((c) => c.r === row);
+      const keep = there.at(part === "north" ? -1 : 0);
+      same.filter((c) => c !== keep).forEach((c) => out[c.i].push(part));
+    }
+  }
+  return out;
 }
 
 const one = (names) => (new Set(names).size === 1 ? names[0] : null);
@@ -148,8 +167,9 @@ function share(given, o) {
   let scale = null;
   if (byScale.length) {
     const columns = [...new Set(byScale.map((p) => p.scale.column))];
-    if (columns.length > 1) {
-      throw new JuneError(`one legend needs one variable, but the panels are coloured by ${columns.join(", ")}; use legend: "each"`);
+    if (columns.length > 1 && o.legend_title == null) {
+      throw new JuneError(`one legend needs one variable, but the panels are coloured by ${columns.join(", ")}; use legend: "each", `
+        + "or name what they share with legend_title:");
     }
     const centres = new Set(byScale.map((p) => p.scale.center));
     if (centres.size > 1) throw new JuneError('one legend needs the same center: on every chart; use legend: "each" to keep them apart');

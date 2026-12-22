@@ -8,7 +8,8 @@ import {
 import { bivariate, pick, rampId, style, textOn, textWidth, write } from "./style.mjs";
 
 const NORTH = ["arrow", "half_dart", "tilted_dart", "paper_plane", "star", "meridian"];
-const SCALEBARS = ["alternating", "hairline", "double"];
+const SCALEBARS = ["alternating", "hairline", "double", "plain"];
+const SMALL = 277;  // points; narrower maps get the plain scale bar
 const EARTH = 6371008.8;
 const FINE = 1000;  // planar coordinates are kept at this scale
 export const NO_DATA = "No data";
@@ -131,7 +132,7 @@ export function compose(layers, o, shared = {}) {
   const rotate = Number(o.rotate ?? 0);
   const { projection, world, centre } = suited(lists[0], o.crs, rotate);
   const north = furniture("north", o.north ?? (rotate ? "tilted_dart" : false), NORTH, "arrow");
-  const bar = furniture("scalebar", o.scalebar ?? true, SCALEBARS, "alternating");
+  const bar = furniture("scalebar", o.scalebar ?? true, SCALEBARS, "auto");
   const base = listed(o.base).map((g) => features(g, "base"));
   const outline = listed(o.outline).map((g) => features(g, "outline"));
   const parts = layers.map((l, i) => layer(lists[i], l.o, i, projection, shared));
@@ -146,8 +147,12 @@ export function compose(layers, o, shared = {}) {
     boxes = [four ? bounds([{ type: "Feature", properties: {}, geometry: { type: "LineString",
       coordinates: [...edge([a, b], [c, b]), ...edge([c, b], [c, d]), ...edge([c, d], [a, d]), ...edge([a, d], [a, b])] } }]) : bounds(features(e, "extent"))];
   }
-  const [x0, y0] = [d3.min(boxes, (b) => b[0][0]), d3.min(boxes, (b) => b[0][1])];
-  const [x1, y1] = [d3.max(boxes, (b) => b[1][0]), d3.max(boxes, (b) => b[1][1])];
+  let [x0, y0] = [d3.min(boxes, (b) => b[0][0]), d3.min(boxes, (b) => b[0][1])];
+  let [x1, y1] = [d3.max(boxes, (b) => b[1][0]), d3.max(boxes, (b) => b[1][1])];
+  for (const [[a, b], [c, d]] of o.extent ? [] : base.map(bounds)) {
+    // a base the data spread across is shown whole; a larger one is cropped to the data
+    if (x1 - x0 > (c - a) / 2 && y1 - y0 > (d - b) / 2) [x0, y0, x1, y1] = [Math.min(x0, a), Math.min(y0, b), Math.max(x1, c), Math.max(y1, d)];
+  }
   const pad = 0.015 * Math.max(x1 - x0, y1 - y0) || 1;
   const box = [[x0 - pad, x1 + pad], [y0 - pad, y1 + pad]];
   const edges = outline.flatMap((list) => (kindOf(list) === "Polygon" ? outerEdges(list) : list.map((f) => f.geometry.coordinates)))
@@ -162,20 +167,23 @@ export function compose(layers, o, shared = {}) {
     return d3.geoPath(projection.scale(FINE * k).translate([sx(0), sy(0)]));
   };
   const back = () => projection.scale(FINE).translate([0, 0]);
+  const land = base.filter((list) => kindOf(list) === "Polygon").map((list) => list.flatMap((f) => planar(projection, f)));
+  const baseShapes = (sx, sy) => land.map((lines) => ({ areas: lines.map((l) => l.map(([x, y]) => [sx(x), sy(y)])) }));
   return {
     map: { shape: (box[1][1] - box[1][0]) / (box[0][1] - box[0][0]), box, bar: world ? null : bar, metres: EARTH / FINE,
-      stretch: stretch(projection, centre) },
+      stretch: stretch(projection, centre), north: north && `${north} ${rotate}`,
+      place: [bar, rotate, ...centre, ...box.flat()].map((v) => (typeof v === "number" ? v.toFixed(3) : v)).join() },
     bare: true, x: { names: [], lim: box[0] }, y: { names: [], lim: box[1].toReversed() }, xlabel: "", ylabel: "",
     key: keyed?.key ?? null, legend: keyed?.legend ?? null, scale: scaled?.scale ?? null, scaleLegend: scaled?.scaleLegend ?? null,
     extra: parts.flatMap((p) => p.extra ?? []), framed,
-    occupied: (sx, sy) => merge(parts.map((p) => p.occupied(sx, sy))),
+    occupied: (sx, sy) => ({ ...merge(parts.map((p) => p.occupied(sx, sy))), base: baseShapes(sx, sy) }),
     marks(g, sx, sy, move) {
       const path = onPage(sx, sy);
       base.forEach((list, k) => {
         const kind = kindOf(list);
         const lines = kind === "LineString";
-        const el = g.append("path").attr("d", path.pointRadius(1)(collection(list))).attr("fill", lines ? "none" : grey(kind === "Point" ? 0.3 : [0.07, 0.12, 0.17][k % 3]))
-          .attr("stroke", lines ? grey(0.22) : null).attr("stroke-width", 0.5);
+        const el = g.append("path").attr("d", path.pointRadius(1)(collection(list))).attr("fill", lines ? "none" : grey(kind === "Point" ? 0.3 : [0.1, 0.15, 0.2][k % 3]))
+          .attr("stroke", lines ? grey(0.22) : kind === "Polygon" ? style.paper : null).attr("stroke-width", 0.5);
         move.fade(el, 0, 0, 0, 0.6);
       });
       parts.forEach((p) => p.marks(g, path, sx, sy, move));
@@ -204,7 +212,7 @@ function stretch(projection, [lon, lat]) {
 function furniture(name, given, styles, usual) {
   if (given === false || given === null) return null;
   const k = given === true ? usual : String(given).toLowerCase().replaceAll(" ", "_");
-  if (!styles.includes(k)) throw new JuneError(`${name}: "${given}": use ${styles.map((s) => `"${s}"`).join(", ")}, true or false`);
+  if (k !== usual && !styles.includes(k)) throw new JuneError(`${name}: "${given}": use ${styles.map((s) => `"${s}"`).join(", ")}, true or false`);
   return k;
 }
 
@@ -364,7 +372,7 @@ function placeNames({ names, kind, centres, flat, r, fill }, sheet, sx, sy, move
     const box = (cx, cy) => [cx - w / 2, cy - s / 2, cx + w / 2, cy + s / 2];
     const tries = kind === "Point" ? [box(x + off + w / 2, y), box(x - off - w / 2, y), box(x, y - off - s / 2), box(x, y + off + s / 2)]
       : kind === "LineString" ? [box(x, y - s)] : [box(x, y)];
-    const spot = tries.find((b) => b[0] > left && b[2] < right && b[1] > top && b[3] < bottom
+    const spot = tries.find((b) => b[0] > left + 4 && b[2] < right - 4 && b[1] > top + 4 && b[3] < bottom - 4
       && !taken.some((t) => b[0] - 4 < t[2] && t[0] - 4 < b[2] && b[1] - 4 < t[3] && t[1] - 4 < b[3])
       && (kind !== "Polygon" || holds(flat[k].map((l) => l.map(at)), b)));
     if (!spot) continue;
@@ -410,9 +418,9 @@ function insetMap(list, main) {
 
 function northArrow(kind, rotate) {
   const s = style.size - 1;
-  const size = 30;
-  return { keep: true, w: 24, h: 40 + s, paint(sheet, x, y) {
-    const [cx, cy] = [x + 12, y + 23 + s];
+  const size = 20;
+  return { keep: true, north: true, w: 18, h: 26 + s, paint(sheet, x, y) {
+    const [cx, cy] = [x + 9, y + 14.5 + s];
     const g = sheet.g.append("g").attr("transform", `translate(${cx},${cy})rotate(${-rotate})`);
     const shape = (pts, fill, width = 0.6) => g.append("path").attr("d", `M${pts.map(([a, b]) => `${a * size},${-b * size}`).join("L")}Z`)
       .attr("fill", fill).attr("stroke", width ? style.ink : null).attr("stroke-width", width).attr("stroke-linejoin", "round");
@@ -441,7 +449,7 @@ function northArrow(kind, rotate) {
     }
     const t = (rotate * Math.PI) / 180;
     const slanted = ["tilted_dart", "meridian"].includes(kind);
-    write(sheet, kind === "meridian" ? "n" : "N", cx - 0.5 * size * Math.sin(t), cy - 0.5 * size * Math.cos(t) - 4, { size: style.size + 1,
+    write(sheet, kind === "meridian" ? "n" : "N", cx - 0.5 * size * Math.sin(t), cy - 0.5 * size * Math.cos(t) - 3, { size: style.size + 1,
       italic: slanted, kind: "key" });
   } };
 }
@@ -452,14 +460,27 @@ function round(length) {
   return [5, 2, 1].map((k) => k * power).find((v) => v <= length * (1 + 1e-9));
 }
 
-/** A scale bar for a map of `wide` points and `metres` metres across. */
-export function scaleBar(kind, wide, metres) {
+/** A scale bar for axes of `wide` points and `metres` metres across, holding a map `own` metres across. */
+export function scaleBar(style_, wide, metres, own) {
+  const kind = style_ === "auto" ? (wide < SMALL ? "plain" : "alternating") : style_;
+  const plain = kind === "plain";
   const s = style.size - 1;
-  const length = round(0.26 * metres);
-  const label = length >= 1000 ? `${d3.format(",")(length / 1000)} km` : `${length} m`;
+  const named = (v) => (v >= 1000 ? `${d3.format(",")(v / 1000)} km` : `${v} m`);
+  let length = round(0.28 * own);
+  while ((wide * length) / metres < (plain ? 16 : textWidth(`0${named(length)}`, s) / 2 + 8)) length = round(2.5 * length);  // room for both numbers
+  const label = named(length);
   const long = (wide * length) / metres;
+  if (plain) {
+    return { left: 0, w: long + 6 + textWidth(label, s), h: 1.1 * s, paint(sheet, x, y, move) {
+      const g = sheet.g.append("g");
+      g.append("line").attr("class", "june-scale").attr("x1", x).attr("x2", x + long).attr("y1", y + 0.6 * s).attr("y2", y + 0.6 * s)
+        .attr("stroke", style.ink);
+      write(sheet, label, x + long + 5, y + 0.92 * s, { size: s, kind: "key", anchor: "start" });
+      move.grow(g, "X", x, 0, 0.1, 0.6);
+    } };
+  }
   const left = 0.6 * s;
-  return { w: left + long + textWidth(label, s) / 2 + 4, h: (kind === "double" ? 3.1 : 1.9) * s + 4, paint(sheet, x0, y0, move) {
+  return { left, w: left + long + textWidth(label, s) / 2 + 4, h: (kind === "double" ? 3.1 : 1.9) * s + 4, paint(sheet, x0, y0, move) {
     const [x, y] = [x0 + left, y0 + s + 6];
     const g = sheet.g.append("g");
     const rule = (a, b, c, d, width) => g.append("line").attr("x1", a).attr("y1", b).attr("x2", c).attr("y2", d).attr("stroke", style.ink)
