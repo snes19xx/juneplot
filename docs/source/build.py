@@ -506,12 +506,12 @@ def sec_maps():
             ("breaks", 'List of class edges, `"quantiles"` or `"jenks"`. The default is rounded classes of equal width.'),
             ("center", "Centre value for a diverging palette, such as `0`.")]),
         only("py", p("`crs` sets the projection. By default, projected data keep their projection. Longitude and latitude are converted to the local UTM "
-                     "zone, to an equal-area projection for larger areas, and to Equal Earth for world maps.")),
+                     "zone, to an equal-area projection for larger areas, and to Natural Earth for world maps. World maps have a thin outline of the globe.")),
         only("js", p("`crs` takes a d3 projection. By default, a transverse Mercator projection centred on the data is used, an equal-area projection for "
-                     "larger areas, and Equal Earth for world maps.")),
+                     "larger areas, and Natural Earth for world maps. World maps have a thin outline of the globe.")),
         p("Shapes with missing values are drawn in grey and listed as “No data” in the legend."),
         h(3, "map-polygons", "Polygons"),
-        example("map_polygons", "Numeric column with six colour classes."),
+        example("map_polygons", "Numeric column with a list of class edges. World maps are drawn in the Natural Earth projection."),
         example("map_rotated", "Rotated map with an outline."),
         example("map_categories", "Categorical column."),
         example("map_center", "Diverging palette centred on zero, with a list of class edges."),

@@ -547,6 +547,8 @@ june.multipanel(morning, afternoon,
 MAPS = {
     "map_polygons": '''
 june.map(countries, colour="life",
+         palette="convocation_seq",
+         breaks=[50, 60, 65, 70, 74, 78, 82, 87],
          title="Life expectancy, 2023",
          legend_title="Life expectancy (years)")
 ''',

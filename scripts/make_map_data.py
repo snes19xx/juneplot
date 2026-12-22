@@ -39,6 +39,8 @@ def slim(g, tolerance, digits, least=0.0):
     parts = parts[(parts.geometry.area >= least) | (parts.geometry.area == biggest)]
     if tolerance:
         parts["geometry"] = shapely.coverage_simplify(parts.geometry.values, tolerance)
+    # d3 joins two points by a great circle, which bends a long border along a parallel
+    parts["geometry"] = shapely.segmentize(parts.geometry.values, 2)
     parts["geometry"] = shapely.transform(parts.geometry.values, lambda q: q.round(digits))
     parts = parts[parts.geometry.area > 0]
     whole = parts.groupby("shape").geometry.agg(lambda s: s.iloc[0] if len(s) == 1 else shapely.MultiPolygon(list(s)))
@@ -126,11 +128,11 @@ def storms(year, names):
     return gpd.GeoDataFrame(rows, columns=["storm", "wind", "geometry"], crs=4326)
 
 
-low, mid = countries("110m"), countries("50m")
+mid = countries("50m")
 
-world = low[low.CONTINENT != "Antarctica"].copy()
+world = mid.copy()
 world["life"] = world.code.map(indicator("SP.DYN.LE00.IN", 2023)).round(1)
-write("countries", slim(world, 0, 2)[["name", "life", "geometry"]])
+write("countries", slim(world, 0.2, 2, 0.25)[["name", "life", "geometry"]])
 
 africa = mid[mid.CONTINENT == "Africa"].copy()
 africa["geometry"] = africa.geometry.intersection(box(-26, -36, 60, 38))
