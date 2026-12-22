@@ -84,6 +84,23 @@ function corner(legend, { x0, y0, x1, y1 }, marks, placed) {
   }) ?? (marks.base?.length ? corner(legend, { x0, y0, x1, y1 }, { ...marks, base: null }, placed) : null);
 }
 
+/** A map's key in the corner where it has to move out of the frame the least: {at, side, extra}. only is a choice made before. */
+function slide(shape, { x0, y0, x1, y1 }, marks, placed, sides, only = null) {
+  const c = clear();
+  const { w, h } = shape;
+  const busy = [marks, { boxes: placed }, ...(marks.base ?? [])];
+  const tries = d3.cross(sides, ["right", "left"]).filter(([side, end]) => !only || (side === only.side && end === only.end)).map(([side, end]) => {
+    const x = end === "right" ? x1 - c - w : x0 + c;
+    let extra = 0;
+    const y = () => (side === "top" ? y0 + c - extra : y1 - c - h + extra);
+    while (extra < h + 2 * c && busy.some((m) => taken([x - c, y() - c, x + w + c, y() + h + c], m))) extra += 1;
+    return { at: [x, y()], side, end, extra, legend: shape };
+  });
+  return d3.least(tries, cost);
+}
+// the left is the scale bar's side, so a key goes there only when that saves most of its height
+const cost = (t) => t.extra + (t.end === "left" ? 0.7 * t.legend.h : 0);
+
 /** Where a scale bar goes: its left end at the map's leftmost point, as high under the map as there is room, within the
  *  lower third of the map. */
 function underTheLeft(bar, { x0, y0, x1, y1 }, marks) {
@@ -152,7 +169,9 @@ export function layout(spec, w, h, panel = null) {
   let m = { left: 40, right: 10, top: 20, bottom: 30 };
   let out;
   for (let pass = 0; pass < 9; pass++) {
-    const banded = d3.sum(bands, (b) => b.legend.h + 3 * c);
+    const [slid, full] = [bands.filter((b) => b.side), bands.filter((b) => !b.side)];
+    const banded = d3.sum(full, (b) => b.legend.h + 3 * c) + (d3.max(slid, (b) => (b.side === "top" ? b.extra : 0)) ?? 0);
+    const keyBelow = d3.max(slid, (b) => (b.side === "bottom" ? b.extra : 0)) ?? 0;
     const scaleKey = spec.scaleLegend && !hide.includes("scale")
       ? scaleLegend(spec.scaleLegend, spec.scale, w - m.left - m.right, w) : null;
     let tall = grow ? h + banded : h;
@@ -189,7 +208,7 @@ export function layout(spec, w, h, panel = null) {
       top: Math.max(pad + (title.length ? title.length * 1.2 * titleSize + 6 : 0.4 * small) + (inline ? inline.h + 6 : 0), beside ? beside.h + 5 : 0)
         + banded + more.top,
       bottom: pad + (spec.map ? 0 : 3.5) + labelTall + (parts(xlabel).length ? 1.4 * s + 2 : 0)
-        + rows + (inset?.extra ?? 0) + more.bottom,
+        + Math.max(rows, keyBelow) + (inset?.extra ?? 0) + more.bottom,
     };
     const settled = Object.keys(m).every((k) => Math.abs(m[k] - next[k]) < 0.05);
     m = next;
@@ -207,8 +226,15 @@ export function layout(spec, w, h, panel = null) {
     }
     framedLegends(spec, legend, hide, area.x1 - area.x0).forEach((shapes, i) => {
       const band = bands.find((b) => b.i === i);
-      if (band) return;
+      if (band && !band.side) return;
       const placed = [...barBox, ...spots.map(({ at, legend: l }) => [at[0], at[1], at[0] + l.w, at[1] + l.h])];
+      if (band) {
+        const now = slide(band.legend, area, marks, placed, [band.side], band);
+        if (Math.abs(now.extra - band.extra) > 0.05) opened = true;
+        Object.assign(band, now);
+        spots.push(now);
+        return;
+      }
       if (beside && shapes[0].north) {
         spots.push({ at: [area.x1 - beside.w, area.y0 - banded - 1 - beside.h], legend: beside });
         return;
@@ -233,13 +259,20 @@ export function layout(spec, w, h, panel = null) {
       const over = Math.max(inline?.w ?? 0, ...title.map((t) => textWidth(t, titleSize)));
       if (pass && shapes[0].north && (area.x0 + area.x1 + over) / 2 < area.x1 - shapes[0].w - 8) {
         [beside, opened] = [shapes[0], true];
+      } else if (pass && spec.map) {
+        const sides = under || inset || spec.framed?.some((l) => l.inset) ? ["top"] : ["top", "bottom"];
+        const fits = shapes.filter((l) => l.w + 2 * c <= area.x1 - area.x0);
+        const best = d3.least((fits.length ? fits : shapes.slice(-1)).map((l) => slide(l, area, marks, placed, sides)), cost);
+        bands.push({ i, ...best });
+        spots.push(best);
+        opened = true;
       } else if (pass) {
         bands.push({ i, legend: shapes.find((l) => l.w + 2 * c <= area.x1 - area.x0) ?? shapes.at(-1) });
         opened = true;
       }
     });
     let top = area.y0;
-    for (const b of bands) {
+    for (const b of bands.filter((q) => !q.side)) {
       top -= b.legend.h + 3 * c;
       spots.push({ at: [area.x1 - c - b.legend.w, top + c], legend: b.legend });
     }

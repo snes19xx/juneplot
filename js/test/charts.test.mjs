@@ -166,6 +166,8 @@ for (const [name, code] of Object.entries(ANIMATED)) {
     await page.evaluate("document.getAnimations().forEach((x) => x.finish())");
     await page.waitForFunction("document.getAnimations().length === 0");
     assert.equal(await markup(), stillMarkup);
+    // Chrome redraws a few edge pixels after the first screenshot that follows an animation
+    await shot();
     const seen = await apart(await shot(), stillShot);
     assert.ok(seen < 60, `the last frame differs from the still chart in ${seen} values`);
     assert.ok(await apart(frames[0.25], stillShot) > 500);
@@ -306,4 +308,14 @@ test("extent: takes a layer as well as four numbers", async () => {
   const whole = await shape("south_america");
   assert.ok(await shape("cities") < whole);
   assert.ok(Math.abs(await shape("[-82, -56, -34, 13]") / whole - 1) < 0.2);
+});
+
+test("a map's key moves into the corner that needs the least room", async () => {
+  const got = await page.evaluate(`(() => { const c = june.map(turkey, {colour: ["elevation", "density"], title: "Turkey", scalebar: false}); document.body.replaceChildren(c);
+    const paths = [...c.querySelectorAll('path[stroke-linejoin="round"]')].map((e) => e.getBoundingClientRect());
+    const key = [...c.querySelectorAll("rect")].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 10 && r.width < 40);
+    return { problems: june.check(c), right: Math.min(...key.map((k) => k.left)) - (Math.min(...paths.map((p) => p.left)) + Math.max(...paths.map((p) => p.right))) / 2,
+      strip: Math.min(...paths.map((p) => p.top)) - c.getBoundingClientRect().top }; })()`);
+  assert.deepEqual(got.problems, []);
+  assert.ok(got.right > 0 && got.strip < 60, JSON.stringify(got));
 });
