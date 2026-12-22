@@ -108,6 +108,7 @@ def _no_stray_figure(chart):
     @functools.wraps(chart)
     def wrapper(*args, **kw):
         before = set(plt.get_fignums())
+        _start_style()
         try:
             f = chart(*args, **kw)
             f.call = (wrapper, dict(signature.bind(*args, **kw).arguments))
@@ -120,6 +121,13 @@ def _no_stray_figure(chart):
 
 
 # setup
+
+def _start_style():
+    """Set the default style when june.use() hasn't run: matplotlib's own text sizes are names such as "medium"."""
+    sizes = ("font.size", "axes.titlesize", "legend.fontsize", "legend.title_fontsize", "xtick.labelsize", "ytick.labelsize")
+    if not all(isinstance(mpl.rcParams[k], (int, float)) for k in sizes):
+        use()
+
 
 def use(paper: str = "white", size: float = 9.0, dpi: int = 600, fonts=None, colours: dict | None = None,
         colors: dict | None = None, base: float | None = None, fonts_dir=None) -> None:

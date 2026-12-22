@@ -834,3 +834,21 @@ def test_map_furniture_shows_outside_the_map():
     fig.canvas.draw()
     below = int(fig.bbox.height * 0.8)
     assert (np.asarray(fig.canvas.buffer_rgba())[below:] != blank[below:]).sum() > 200
+
+
+@pytest.mark.parametrize("draw", [
+    lambda d: june.bar(d, x="k", y="v", barlabels=True), lambda d: june.heatmap(d, x="k", y="j", value="v"),
+    lambda d: june.scatter(d, x="v", y="w", colour="w", fit="linear"), lambda d: june.bar(d, x="k", y="v", colour="k", legend="plate"),
+    lambda d: june.multipanel(june.bar(d, x="k", y="v"), june.heatmap(d, x="k", y="j", value="v"))])
+def test_charts_work_before_june_use(draw):
+    d = pd.DataFrame({"k": list("abcd"), "j": list("xyxy"), "v": [1.0, 2.5, 3.0, 4.5], "w": [2.0, 2.2, 3.9, 4.0]})
+    mpl.rcdefaults()
+    assert draw(d).check() == []
+    assert mpl.rcParams["legend.fontsize"] == 8
+
+
+def test_a_chart_keeps_the_style_already_set():
+    june.use(size=12, paper="cream")
+    before = dict(mpl.rcParams)
+    june.bar(pd.DataFrame({"k": list("ab"), "v": [1, 2]}), x="k", y="v")
+    assert dict(mpl.rcParams) == before
