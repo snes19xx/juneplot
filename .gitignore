@@ -10,7 +10,7 @@ node_modules/
 *.woff2
 
 # guide source (only the built docs/index.html is published)
-guide/
+/guide/
 
 # work in progress
 wip/
