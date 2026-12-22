@@ -12,7 +12,7 @@ import { read } from "./read.mjs";
 import { PALETTES, PAPER, SERIF, colours, paletteRows, setStyle, style } from "./style.mjs";
 
 export { JuneError, PALETTES, colours, colours as colors };
-export const version = "0.2.0-dev.0";
+export const version = "0.2.0";
 
 const WIDTHS = { full: 7.2, half: 3.5 };
 let current = null;

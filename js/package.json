@@ -1,7 +1,7 @@
 {
   "name": "juneplot",
-  "version": "0.2.0-dev.0",
-  "description": "A wrapper for d3 for making publication-quality charts, with the same options as the Python package.",
+  "version": "0.2.0",
+  "description": "A wrapper for d3 for making publication-quality charts and maps, with the same options as the Python package.",
   "main": "src/june.mjs",
   "files": [
     "src",
@@ -9,7 +9,7 @@
     "README.md",
     "LICENSE"
   ],
-  "homepage": "https://github.com/snes19xx/juneplot",
+  "homepage": "https://snes19xx.github.io/juneplot/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/snes19xx/juneplot.git",
@@ -21,6 +21,7 @@
   "keywords": [
     "d3",
     "charts",
+    "maps",
     "palettes",
     "visualization"
   ],

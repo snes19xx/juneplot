@@ -8,7 +8,7 @@ A custom style for maps and charts: colour palettes, typography, legends and cha
 June, my custom visualization engine. June brings the map, chart and styling conventions I have used for years
 into one wrapper. I named it June because I like the name.
 
-The documentation for Python and d3 is in `docs/index.html`.
+Documentation for Python and d3: https://snes19xx.github.io/juneplot/
 
 | Folder    | What                                                                                       |
 | --------- | ------------------------------------------------------------------------------------------ |

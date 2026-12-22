@@ -1,17 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-22)
 
 Python:
 
 - Add chart functions: `bar`, `dot`, `line`, `scatter`, `histogram`, `box`, `raincloud`, `dumbbell` and `heatmap`.
 - Add `multipanel` for figures with several charts.
-- Add `map` for polygons, points, lines and rasters, and `overlay` to combine maps.
+- Add `map` for polygons, points, lines and rasters, and `overlay` to combine maps. Install with `pip install "juneplot[maps]"`.
+- Add `breaks="quantiles"` and `"jenks"` for heatmaps, scatter charts and maps.
 - Add eighteen legend styles, fitted lines, and `june.list` to list the options.
 - `save` can be called without a figure, to save the most recent chart.
 - Fix false layout warnings with matplotlib layout engines.
 - Fix scale bars and north arrows being cut off outside the map.
 - pandas is now required.
+- The functions of 0.1 are unchanged.
 
 d3:
 
@@ -22,7 +24,8 @@ d3:
 
 Documentation:
 
-- Add documentation for both packages. The style guide has moved to `docs/style.html`.
+- Add documentation for both packages, at https://snes19xx.github.io/juneplot/. The style guide has moved to
+  `docs/style.html`.
 
 ## 0.1.1
 

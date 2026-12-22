@@ -1,7 +1,7 @@
 # juneplot for d3
 
 The d3 version of juneplot. Function names, option names and defaults are the same as in the Python package, with options
-passed as an object:
+passed as an object. All charts, maps and options are in the [documentation](https://snes19xx.github.io/juneplot/?lang=d3).
 
 | Python | d3 |
 | --- | --- |

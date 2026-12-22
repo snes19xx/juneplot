@@ -10,7 +10,7 @@ from .charts import list  # noqa: A004,F401
 from .maps import map, overlay  # noqa: A004,F401
 from .multipanel import MultiPanel, multipanel  # noqa: F401
 
-__version__ = "0.2.0.dev0"
+__version__ = "0.2.0"
 
 # list would shadow the builtin under `from juneplot import *`
 __all__ = [n for n in dir() if not n.startswith("_") and n not in ("list", "map")

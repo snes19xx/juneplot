@@ -18,7 +18,8 @@ their own licences. Check each licence before redistributing them separately.
 
 The style guide's example maps use data with their own terms. Do not copy them out of the guide without checking:
 
-- North Carolina counties: the `sf` package's example data. TODO: confirm terms.
+- North Carolina counties: example data (`nc.shp`) from the R package `sf` by Edzer Pebesma, distributed
+  under GPL-2 or MIT (https://github.com/r-spatial/sf).
 - Toronto Major Transit Station Areas and neighbourhood boundaries: City of Toronto Open Data, under the
   Open Government Licence – Toronto (https://open.toronto.ca/open-data-licence/). Required statement:
   "Contains information licensed under the Open Government Licence – Toronto."
