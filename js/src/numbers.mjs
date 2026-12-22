@@ -9,14 +9,15 @@ export class JuneError extends Error {
 }
 
 const STEPS = [1, 2, 2.5, 5, 10];
+const tenTo = (k) => Number(`1e${k}`);  // 10 ** -4 is inexact in some engines
 const near = (a, b) => Math.abs(a - b) < 1e-10;
 
 // matplotlib's MaxNLocator
 export function ticks(lo, hi, nbins, integer = false) {
   const dv = Math.abs(hi - lo) || 1;
   const mean = (hi + lo) / 2;
-  const offset = Math.abs(mean) / dv < 100 ? 0 : Math.sign(mean) * 10 ** Math.floor(Math.log10(Math.abs(mean)));
-  const scale = 10 ** Math.floor(Math.log10(dv / nbins));
+  const offset = Math.abs(mean) / dv < 100 ? 0 : Math.sign(mean) * tenTo(Math.floor(Math.log10(Math.abs(mean))));
+  const scale = tenTo(Math.floor(Math.log10(dv / nbins)));
   const [a, b] = [lo - offset, hi - offset];
   let steps = [...STEPS.slice(0, -1).map((s) => 0.1 * s), ...STEPS, 10 * STEPS[1]].map((s) => s * scale);
   if (integer) steps = steps.filter((s) => s < 1 || Math.abs(s - Math.round(s)) < 0.001);
@@ -74,9 +75,9 @@ export const isYears = (v) => v.length > 0 && v.every(Number.isInteger) && d3.mi
 // thousands separators, a true minus sign, only the decimals the step needs
 export function numberFormat(locs, plain = false) {
   let d = 0;
-  while (d < 6 && !locs.every((v) => Math.abs(v * 10 ** d - Math.round(v * 10 ** d)) < 1e-6)) d++;
+  while (d < 6 && !locs.every((v) => Math.abs(v * tenTo(d) - Math.round(v * tenTo(d))) < 1e-6)) d++;
   const f = d3.format(`${plain ? "" : ","}.${d}f`);
-  return (x) => f(Math.abs(x) < 10 ** -(d + 2) ? 0 : x).replace("-", "−");
+  return (x) => f(Math.abs(x) < tenTo(-(d + 2)) ? 0 : x).replace("-", "−");
 }
 
 function logGamma(z) {
