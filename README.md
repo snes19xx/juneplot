@@ -8,12 +8,14 @@ A custom style for maps and charts: colour palettes, typography, legends and cha
 June, my custom visualization engine. June brings the map, chart and styling conventions I have used for years
 into one wrapper. I named it June because I like the name.
 
-| Folder    | What                                                        |
-| --------- | ----------------------------------------------------------- |
-| `python/` | matplotlib and geopandas helpers                            |
-| `js/`     | d3 chart functions that return SVG                          |
-| `data/`   | `palettes.json`, the palette definitions both packages read |
-| `docs/`   | the built guide, `index.html`, served by GitHub Pages       |
+The documentation for Python and d3 is in `docs/index.html`.
+
+| Folder    | What                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------ |
+| `python/` | the Python package, for matplotlib                                                         |
+| `js/`     | the JavaScript package, for d3                                                             |
+| `data/`   | `palettes.json`, the palette definitions both packages read                                |
+| `docs/`   | the documentation (`index.html`), the style guide (`style.html`) and their page source      |
 
 ## Install
 
@@ -41,38 +43,41 @@ juneplot fonts
 ```
 
 Run them, then restart Python so matplotlib finds the fonts. To register font files from a folder instead, use
-`jp.use(fonts_dir="path/to/fonts")`.
+`june.use(fonts="path/to/fonts")`.
 
 ## Python
 
 ```python
-import juneplot as jp
+import juneplot as june
 
-jp.use()                                          # sets the style for every figure that follows
-colours = jp.colors("convocation")                # the default categorical palette
-cm, norm = jp.classed("varsity", [0, 10, 20, 30, 40, 50, 70])    # one colour per class
+june.use()                                        # sets the style for the charts that follow
+june.bar(df, x="colony", y="mass",
+         error="sd",
+         title="Chick mass by colony",
+         unit="kg")
+june.save("chicks.png")
 ```
 
-A classed map:
+The charts are `bar`, `dot`, `line`, `scatter`, `histogram`, `box`, `raincloud`, `dumbbell` and `heatmap`. `multipanel`
+combines them in one figure:
 
 ```python
-fig, ax = jp.map_figure(gdf.total_bounds, width_in=7.2)          # gdf: a GeoDataFrame in a projected CRS
-gdf.plot(ax=ax, column="rate", cmap=cm, norm=norm, edgecolor="white", linewidth=0.3)
-ax.set_title("Non-white births, 1979")
-jp.class_bar(fig, [0.05, 0.08, 0.4, 0.04], cm, norm, "Per cent of births")
-jp.save(fig, "births.png")                        # refuses to write while labels or legends overlap
+a = june.bar(df, x="colony", y="mass")
+b = june.histogram(df, x="mass")
+june.multipanel(a, b, title="Penguins")
 ```
 
-| Call | What it does |
-| --- | --- |
-| `jp.use(paper="white", base=9, fonts_dir=None)` | sets the style; paper is `white`, `cream` or `dark` |
-| `jp.colors(id, n=None)` | hex list for a palette; ramps are sampled to `n` classes |
-| `jp.cmap(id, n=None)` | matplotlib colormap |
-| `jp.classed(id, edges)` | colormap and norm with one class per interval |
-| `jp.names()` | every palette id, by kind |
-| `jp.class_bar`, `jp.key_legend`, `jp.place_legend` | legends |
-| `jp.map_figure`, `jp.scalebar`, `jp.north_arrow` | map figure and map elements |
-| `jp.check(fig)`, `jp.save(fig, path)` | layout check, and a save that runs it first |
+`june.save` checks the layout first and does not write a figure with overlapping text. Maps are made with matplotlib and
+geopandas, using the palettes and map functions:
+
+```python
+cm, norm = june.classed("varsity", [0, 10, 20, 30, 40, 50, 70])    # one colour per class
+fig, ax = june.map_figure(gdf.total_bounds, width_in=7.2)          # gdf: a GeoDataFrame in a projected CRS
+gdf.plot(ax=ax, column="rate", cmap=cm, norm=norm, edgecolor="white", linewidth=0.3)
+ax.set_title("Non-white births, 1979")
+june.class_bar(fig, [0.05, 0.08, 0.4, 0.04], cm, norm, "Per cent of births")
+june.save(fig, "births.png")
+```
 
 ## Command line
 
@@ -81,7 +86,7 @@ $ juneplot --help
 usage: juneplot [-h] [--version] command ...
 
 Palettes and typography for publication-quality maps and charts. Use it from
-Python with `import juneplot as jp`.
+Python with `import juneplot as june`.
 
 positional arguments:
   command
@@ -112,19 +117,21 @@ d3.scaleQuantize().range(["#f1f3f7", "#90a7c9", "#3f5d90", "#0f1d3a"]);
 
 ## JavaScript
 
+The charts, options and defaults are the same as in Python. Options are passed as an object:
+
 ```js
 import * as d3 from "d3";
-import makeJunePlot from "juneplot";
+import * as june from "juneplot";
 
-const junePlot = makeJunePlot(d3);
-document.body.append(junePlot.raincloud(data, { x: "group", y: "value", title: "Title" }));
+const rows = await d3.csv("chicks.csv", d3.autoType);
+const chart = june.bar(rows, {x: "colony", y: "mass", error: "sd", title: "Chick mass by colony", unit: "kg", animate: true});
+document.body.append(chart);
 ```
 
-Every chart returns an SVG node. The charts are `bar`, `barh`, `line`, `area`, `scatter`, `density`, `histogram`,
-`boxh`, `donut`, `waterfall`, `treemap`, `radar`, `sankey`, `heatmap`, `dotplot`, `ecdf`, `likert`, `funnel`,
-`ridgeline`, `raincloud`, `beeswarm`, `slope`, `dumbbell`, `bump`, `stream`, `forest`, `calendar` and `strip`.
-Shared options are `width`, `height`, `title`, `caption`, `xLabel`, `yLabel` and `colors`. In a plain page, load d3,
-then `src/juneplot.js`, which defines `junePlot` globally.
+Charts are returned as SVG nodes. `animate: true` animates a chart when it is scrolled into view. For pages without
+modules, `dist/june.js` includes d3 and defines a global `june`.
+
+The chart functions of version 0.1 are still available from `juneplot/charts`.
 
 ## Cite
 
@@ -133,5 +140,5 @@ and each tagged release gets a Zenodo DOI.
 
 ## Licences
 
-Code: MIT (`LICENSE`). Palettes and guide text: CC BY 4.0 (`LICENSE-CONTENT.md`).
-Typefaces and example data have their own terms (`NOTICE.md`). The packages bundle neither; the built guide embeds both.
+Code: MIT (`LICENSE`). Palettes and documentation: CC BY 4.0 (`LICENSE-CONTENT.md`).
+Typefaces and example data have their own terms (`NOTICE.md`). The packages do not include them; the pages in `docs/` embed the fonts.

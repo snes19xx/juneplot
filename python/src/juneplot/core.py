@@ -153,7 +153,7 @@ def _find(name: str):
                   ("diverging", th["diverging"])]
     hits = [(kind, p) for kind, pool in pools for p in pool if p["id"] == name]
     if not hits:
-        raise KeyError(f"no palette '{name}'; see palettes.html or jp.names()")
+        raise KeyError(f"no palette '{name}'; see june.list('colours')")
     return hits[0]
 
 
