@@ -75,6 +75,6 @@ data |= {f.stem: json.loads(f.read_text()) for f in sorted((DOCS / "maps").glob(
 test = ROOT / "js/test"
 (test / "python-reference.json").write_text(json.dumps(out))
 (test / "snippets.json").write_text(json.dumps(snippets, ensure_ascii=False, indent=1) + "\n")
-(test / "demo.js").write_text("// Made-up example data, the same as the documentation's.\nObject.assign(globalThis, "
+(test / "demo.js").write_text("// The documentation's example data.\nObject.assign(globalThis, "
                               + json.dumps(data, separators=(",", ":"), ensure_ascii=False) + ");\n")
 print({k: len(v) for k, v in out.items()}, len(snippets), "snippets")
