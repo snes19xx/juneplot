@@ -14,7 +14,6 @@
   --tint: color-mix(in srgb, var(--ink) 5%, transparent);
   --line: color-mix(in srgb, var(--bg) 72%, var(--ink));
 }
-body[data-paper="cream"] { --bg: #fdfbf7; }
 body[data-paper="dark"] { --bg: #1b1916; --ink: #ece6da; --muted: #a39c8f; --rule: #3a362f; }
 
 * { box-sizing: border-box; }
@@ -238,7 +237,7 @@ header { position: relative; }
     <div class="controls">
       <div class="control"><span>Background</span>
         <div class="seg" data-key="paper">
-          <button data-v="white" aria-pressed="true">White</button><button data-v="cream">Cream</button><button data-v="dark">Dark</button>
+          <button data-v="white" aria-pressed="true">White</button><button data-v="dark">Dark</button>
         </div>
       </div>
       <div class="control"><span>Classes</span>
@@ -1345,7 +1344,7 @@ document.querySelectorAll("[data-step]").forEach((b) => (b.onclick = () => {
 
 const q = new URLSearchParams(location.search);
 if (q.has("paper")) {
-  state.paper = q.get("paper");
+  state.paper = q.get("paper") === "dark" ? "dark" : "white";
   document.querySelectorAll('.seg[data-key="paper"] button').forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === state.paper));
 }
 forPaper();
