@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (2026-12-24)
 
 - Add `ridgeline`, in Python and d3.
 - Python: charts set the default style when `june.use()` has not been called. They failed before.

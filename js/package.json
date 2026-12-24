@@ -1,6 +1,6 @@
 {
   "name": "juneplot",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A wrapper for d3 for making publication-quality charts and maps, with the same options as the Python package.",
   "main": "src/june.mjs",
   "files": [

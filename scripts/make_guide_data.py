@@ -35,6 +35,10 @@ shapes = json.loads(nc.rename(columns={"NAME": "name", "BIR79": "births"})[["nam
 shapes.pop("crs", None)
 write("nc.geojson", shapes)
 
+rng = np.random.default_rng(5)
+write("nights.json", [{"month": m, "temp": round(float(v), 1)} for m, t in zip(["Jan", "Mar", "May", "Jul", "Sep", "Nov"], [-6, 2, 13, 22, 16, 5])
+                      for v in rng.normal(t, 4.5, 150)])
+
 rng = np.random.default_rng(12)
 write("places.json", [{"place": p, "temp": round(float(v), 1)} for p, m in (("Bikeway", 38), ("Pedestrian corridor", 41), ("Transit stop", 41.5))
                       for v in np.where(rng.random(160) < 0.82, rng.normal(m, 2.8, 160), rng.normal(m - 6, 4, 160))])

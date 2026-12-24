@@ -544,7 +544,9 @@ def sec_maps():
              python(X.RASTER), figure("map_raster", "Raster with a continuous colour scale and an outline.", "still")),
         h(3, "overlay", "Overlay"),
         signature("overlay"),
-        p("Draws two or more maps on top of each other, with the first at the bottom. The first map sets the projection, rotation and extent."),
+        p("Draws two or more maps on top of each other, with the first at the bottom. The first map sets the projection, rotation and extent. "
+          "Each map takes the next colours of the palette, unless it has a `palette` of its own. Maps coloured by the same column share colours and "
+          "a legend."),
         example("map_overlay", "Points over a map of polygons."),
         h(3, "map-panels", "Maps in a multipanel figure"),
         p("Maps can be combined with `june.multipanel`, with other maps or with charts. Maps with the same rotation share one north arrow, and "
@@ -757,20 +759,16 @@ def sec_python():
 
 
 def sec_issues():
-    overlay = "`june.overlay` shows only one legend when two of its maps are coloured by category. This will be fixed in version 0.2.1."
     items = lambda *texts: "<ul>" + "".join(f"<li>{md(t)}</li>" for t in texts) + "</ul>"  # noqa: E731
+    scatter = "`june.scatter` does not accept dates."
+    text = "A line chart prints every label of dates that are stored as text, and they overlap. Convert the column to dates first, with "
     return "".join([
         h(2, "issues", "Known issues"),
         only("py", items(
-            "In version 0.2.0, most charts and all maps fail with `TypeError: can't multiply sequence by non-int of type 'float'` when `june.use()` has "
-            "not been called. Call `june.use()` once before the first chart. This will be fixed in version 0.2.1.",
-            overlay,
+            scatter, text + "`pd.to_datetime`.",
             "If text appears in DejaVu Serif after the fonts are installed, the matplotlib font cache is out of date. Pass the font folder to "
             '`june.use(fonts="path/to/fonts")`.')),
-        only("js", items(
-            "In version 0.2.0, `june.map` fails with `TypeError: e is not iterable` when `extent` is a layer. Use a list with the west, south, east and "
-            "north limits. This will be fixed in version 0.2.1.",
-            overlay)),
+        only("js", items(scatter, text + "`d3.autoType` or `new Date`.")),
     ])
 
 
