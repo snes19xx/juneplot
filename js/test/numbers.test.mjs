@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { divRamp, ramp } from "../src/colour.mjs";
-import { barLimits, binCounts, binEdges, classBreaks, classEdges, fitLine, gridEnds, kde, niceLimits, sigmaBreaks, spearman, spread } from "../src/numbers.mjs";
+import { barLimits, binCounts, binEdges, classBreaks, classEdges, edgeFormat, fitLine, gridEnds, kde, niceLimits, sigmaBreaks, spearman, spread } from "../src/numbers.mjs";
 import PALETTES from "../src/palettes.mjs";
 
 const ref = JSON.parse(readFileSync(new URL("python-reference.json", import.meta.url)));
@@ -35,3 +35,19 @@ test("colour ramps", () => all(ref.ramps, ([id, n, want]) => {
   const p = seq ?? PALETTES.diverging.find((q) => q.id === id);
   return (seq ? ramp : divRamp)(p.anchors, p.fixed ?? n).join() === want.join();
 }));
+
+test("one value everywhere gets round classes", () => {
+  for (const value of [0, 1, 37.2, 0.004, -12, 5e6]) {
+    for (const how of [null, "quantiles", "jenks"]) {
+      const edges = classEdges(Array(9).fill(value), how, 7);
+      assert.ok(edges.length >= 4 && edges.length <= 10, `${value} ${how}: ${edges}`);
+      assert.ok(edges[0] <= value && value <= edges.at(-1));
+    }
+  }
+});
+
+test("class labels are not rounded", () => {
+  for (const [edges, want] of [[[0, 0.25, 0.5, 0.75, 1], "0.00 0.25 0.50 0.75 1.00"], [[0.925, 0.95, 0.975], "0.925 0.950 0.975"],
+    [[0, 0.5, 1], "0.0 0.5 1.0"], [[0, 0.1, 0.2], "0.0 0.1 0.2"], [[0, 0.01, 0.02], "0.00 0.01 0.02"], [[0, 2.5, 5], "0.0 2.5 5.0"],
+    [[1 / 3, 2 / 3, 1], "0.3 0.7 1.0"]]) assert.equal(edges.map(edgeFormat(edges)).join(" "), want);
+});

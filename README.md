@@ -60,7 +60,7 @@ june.bar(df, x="colony", y="mass",
 june.save("chicks.png")
 ```
 
-The charts are `bar`, `dot`, `line`, `scatter`, `histogram`, `box`, `raincloud`, `dumbbell` and `heatmap`. `multipanel`
+The charts are `bar`, `dot`, `line`, `scatter`, `histogram`, `box`, `raincloud`, `ridgeline`, `dumbbell` and `heatmap`. `multipanel`
 combines them in one figure:
 
 ```python

@@ -3,7 +3,7 @@ import * as d3 from "d3";
 import { circlesLegend, linesLegend, makeScale, twoWayLegend } from "./legends.mjs";
 import { JuneError, sizeKeys } from "./numbers.mjs";
 import {
-  CLASSED, DIVERGING, FRAMED, column, fixedTitle, groupOf, legendOf, levels, missing, numeric,
+  CLASSED, DIVERGING, FRAMED, column, fixedTitle, groupOf, legendOf, levels, missing, numeric, unusable,
 } from "./read.mjs";
 import { bivariate, pick, rampId, style, textOn, textWidth, write } from "./style.mjs";
 
@@ -135,7 +135,8 @@ export function compose(layers, o, shared = {}) {
   const bar = furniture("scalebar", o.scalebar ?? true, SCALEBARS, "auto");
   const base = listed(o.base).map((g) => features(g, "base"));
   const outline = listed(o.outline).map((g) => features(g, "outline"));
-  const parts = layers.map((l, i) => layer(lists[i], l.o, i, projection, shared));
+  const seen = { used: 0, columns: new Map(), keys: [], scales: [] };
+  const parts = layers.map((l, i) => layer(lists[i], l.o, i, projection, shared, seen));
 
   const bounds = (list) => d3.geoPath(projection).bounds(collection(list));
   let boxes = [...lists, ...outline].map(bounds);
@@ -149,19 +150,24 @@ export function compose(layers, o, shared = {}) {
   }
   let [x0, y0] = [d3.min(boxes, (b) => b[0][0]), d3.min(boxes, (b) => b[0][1])];
   let [x1, y1] = [d3.max(boxes, (b) => b[1][0]), d3.max(boxes, (b) => b[1][1])];
+  const onePoint = x0 === x1 && y0 === y1;
   for (const [[a, b], [c, d]] of o.extent ? [] : base.map(bounds)) {
     // a base the data spread across is shown whole; a larger one is cropped to the data
-    if (x1 - x0 > (c - a) / 2 && y1 - y0 > (d - b) / 2) [x0, y0, x1, y1] = [Math.min(x0, a), Math.min(y0, b), Math.max(x1, c), Math.max(y1, d)];
+    if (onePoint || (x1 - x0 > (c - a) / 2 && y1 - y0 > (d - b) / 2)) [x0, y0, x1, y1] = [Math.min(x0, a), Math.min(y0, b), Math.max(x1, c), Math.max(y1, d)];
   }
   const globe = world ? { type: "Sphere" } : null;
   if (globe && !o.extent) [[x0, y0], [x1, y1]] = d3.geoPath(projection).bounds(globe);
-  const pad = 0.015 * Math.max(x1 - x0, y1 - y0) || 1;
+  if (x0 === x1 && y0 === y1) {
+    const around = (500 * FINE) / EARTH;
+    [x0, y0, x1, y1] = [x0 - around, y0 - around, x1 + around, y1 + around];
+  }
+  const pad = 0.015 * Math.max(x1 - x0, y1 - y0);
   const box = [[x0 - pad, x1 + pad], [y0 - pad, y1 + pad]];
   const edges = outline.flatMap((list) => (kindOf(list) === "Polygon" ? outerEdges(list) : list.map((f) => f.geometry.coordinates)))
     .map((coordinates) => ({ type: "LineString", coordinates }));
 
-  const scaled = parts.find((p) => p.scale);
-  const keyed = parts.find((p) => p.key);
+  const [key, ...moreKeys] = seen.keys;
+  const [scale, ...moreScales] = seen.scales;
   const framed = [...parts.flatMap((p) => p.framed), ...(o.inset ? [insetMap(features(o.inset, "inset"), projection)] : []),
     ...(north ? [northArrow(north, rotate)] : [])];
   const onPage = (sx, sy) => {
@@ -176,8 +182,7 @@ export function compose(layers, o, shared = {}) {
       stretch: stretch(projection, centre), north: north && `${north} ${rotate}`,
       place: [bar, rotate, ...centre, ...box.flat()].map((v) => (typeof v === "number" ? v.toFixed(3) : v)).join() },
     bare: true, x: { names: [], lim: box[0] }, y: { names: [], lim: box[1].toReversed() }, xlabel: "", ylabel: "",
-    key: keyed?.key ?? null, legend: keyed?.legend ?? null, scale: scaled?.scale ?? null, scaleLegend: scaled?.scaleLegend ?? null,
-    extra: parts.flatMap((p) => p.extra ?? []), framed,
+    key: null, legend: null, ...key, scale: null, scaleLegend: null, ...scale, moreKeys, moreScales, framed,
     occupied: (sx, sy) => ({ ...merge(parts.map((p) => p.occupied(sx, sy))), base: baseShapes(sx, sy) }),
     marks(g, sx, sy, move) {
       const path = onPage(sx, sy);
@@ -227,7 +232,7 @@ const merge = (all) => ({ boxes: all.flatMap((a) => a.boxes ?? []), dots: all.fl
 
 // one layer
 
-function layer(list, o, i, projection, shared) {
+function layer(list, o, i, projection, shared, seen) {
   const kind = kindOf(list);
   const rows = list.map((f) => f.properties ?? {});
   const given = groupOf(o);
@@ -235,14 +240,15 @@ function layer(list, o, i, projection, shared) {
   const circles = size !== null && kind === "Polygon";
   const sizes = size && rows.map((r) => (missing(r[size]) ? NaN : r[size]));
   if (sizes?.some((v) => v < 0)) throw new JuneError(`size: "${size}" has negative values, which a size can't show`);
-  const alone = [...pick(d3.range(i + 1).map(String), given === null ? o.palette : null).values()][i];
   const framed = [];
-  const out = { framed, key: null, scale: null };
+  const out = { framed };
+  let taken = 1;
   const sizeStyles = size ? ["circles", "lines"] : [];
   let fill;
   let kindOfLegend;
   if (given === null) {
     kindOfLegend = legendOf(o, size ? "circles" : null, sizeStyles);
+    const alone = o.palette == null ? pick(["_"], null, seen.used).get("_") : [...pick(d3.range(i + 1).map(String), o.palette).values()][i];
     fill = rows.map(() => alone);
   } else if (Array.isArray(given)) {
     fill = twoColours(rows, given, o, framed);
@@ -250,30 +256,40 @@ function layer(list, o, i, projection, shared) {
   } else {
     column(rows, given, "colour");
     const values = rows.map((r) => r[given]);
-    const seen = values.filter((v) => !missing(v));
-    const gaps = seen.length < values.length;
-    if (seen.length && seen.every((v) => typeof v === "number")) {
+    const known = values.filter((v) => !unusable(v));
+    const gaps = known.length < values.length;
+    if (known.length && known.every((v) => typeof v === "number")) {
       const center = o.center ?? null;
       kindOfLegend = legendOf(o, "classbar", [...CLASSED, ...(center === null ? [] : DIVERGING), ...sizeStyles]);
-      out.scale = shared.scale ?? { ...makeScale({ values: seen, column: given, center, classes: o.classes ?? 6, breaks: o.breaks, skip: center === null,
+      const scale = (seen.scales.length ? null : shared.scale) ?? { ...makeScale({ values: known, column: given, center, classes: o.classes ?? 6, breaks: o.breaks, skip: center === null,
         palette: rampId(o.palette, center === null ? "sequential" : "diverging"), title: fixedTitle(o.legend_title) ?? [given, o.unit] },
       kindOfLegend), missing: gaps };
-      out.scaleLegend = [...CLASSED, ...DIVERGING].includes(kindOfLegend) ? kindOfLegend : null;
-      fill = values.map((v) => (missing(v) ? grey(0.13) : out.scale.colour(v)));
+      seen.scales.push({ scale, scaleLegend: [...CLASSED, ...DIVERGING].includes(kindOfLegend) ? kindOfLegend : null });
+      fill = values.map((v) => (unusable(v) ? grey(0.13) : scale.colour(v)));
     } else {
-      if (!seen.length) throw new JuneError("every value to colour by is missing");
-      const cmap = pick(levels(values, o.order), o.palette);
+      if (!known.length) throw new JuneError("every value to colour by is missing");
+      const { column: shares, colours: cmap, fresh } = categoryColours(given, levels(values, o.order), o, shared, seen);
+      if (o.palette == null) taken = fresh;
       kindOfLegend = legendOf(o, "keybox", ["inline", ...FRAMED, ...sizeStyles]);
       fill = values.map((v) => (missing(v) ? grey(0.13) : cmap.get(v)));
-      out.key = { column: given, cmap, symbol: kind === "LineString" ? "line" : kind === "Polygon" && !circles ? "square" : "dot" };
-      out.legend = ["inline", ...FRAMED].includes(kindOfLegend) ? kindOfLegend : null;
-      if (gaps) out.extra = [{ name: NO_DATA, colour: grey(0.13), symbol: out.key.symbol }];
+      const symbol = kind === "LineString" ? "line" : kind === "Polygon" && !circles ? "square" : "dot";
+      const legend = ["inline", ...FRAMED].includes(kindOfLegend) ? kindOfLegend : null;
+      const extra = gaps ? [{ name: NO_DATA, colour: grey(0.13), symbol }] : [];
+      const old = shares.shown;
+      if (old && legend === old.legend && o.legend_title == null) {
+        old.key.cmap = shares.cmap;
+        if (!old.extra.length) old.extra = extra.map((e) => ({ ...e, symbol: old.key.symbol }));
+      } else if (legend || !seen.keys.length) {
+        const shown = { key: { column: given, cmap, symbol, palette: o.palette }, legend, extra, legendTitle: o.legend_title };
+        seen.keys.push(shown);
+        if (legend) shares.shown = shown;
+      }
     }
   }
+  seen.used += taken;
 
   const sizeTitle = (given === null && fixedTitle(o.legend_title)) || size;
-  const seen = sizes?.filter((v) => !Number.isNaN(v)) ?? [];
-  const [lo, hi] = d3.extent(seen);
+  const [lo, hi] = d3.extent(sizes?.filter((v) => !Number.isNaN(v)) ?? []);
   const say = d3.format(",");
   const wide = (q) => 0.4 + (3.6 * (q - lo)) / (hi - lo || 1);
   const radius = (q) => Math.sqrt(Math.max(1.5, (420 * q) / (hi || 1))) / 2;
@@ -325,6 +341,17 @@ function layer(list, o, i, projection, shared) {
     names(sheet, sx, sy, move, taken) {
       if (names) placeNames({ names, kind: dots ? "Point" : kind, centres, flat, r, fill }, sheet, sx, sy, move, taken);
     } };
+}
+
+/** Colours for a category column: those of an earlier map for the same column, then the palette's next ones. */
+function categoryColours(name, names, o, shared, seen) {
+  const palette = (seen.keys.length ? null : shared.palette) ?? o.palette;
+  const old = palette == null ? seen.columns.get(name) : null;
+  const column = old ?? { cmap: new Map() };
+  const fresh = names.filter((n) => !column.cmap.has(n));
+  pick(fresh, palette, seen.used).forEach((c, n) => column.cmap.set(n, c));
+  if (!seen.columns.has(name)) seen.columns.set(name, column);
+  return { column, colours: new Map(names.map((n) => [n, column.cmap.get(n)])), fresh: fresh.length };
 }
 
 function twoColours(rows, given, o, framed) {

@@ -2,11 +2,23 @@
 
 ## Unreleased
 
+- Add `ridgeline`, in Python and d3.
 - Python: charts set the default style when `june.use()` has not been called. They failed before.
 - d3: `extent` accepts a layer.
 - d3: smoother borders on maps.
 - Map legends are placed in the corner that needs the least extra space.
 - Smaller caps and thinner lines on error bars.
+- `overlay` draws the legends of all its maps. It kept one key of two, and in Python two colour bars were drawn on top of each other.
+- `overlay` gives each map its own colours: a map takes the next colours of the palette, unless it has a `palette` of its own. Maps
+  coloured by the same column share colours and a key.
+- Python: an `overlay` can be used in a `multipanel`.
+- Class labels in steps such as 0.25 and 0.025 are no longer rounded.
+- Heatmaps and maps where every value is the same get round classes. They failed in d3.
+- A map of a single point is drawn, with 1 km around it. It failed in Python.
+- Empty data, missing columns of values and infinite values raise a `JuneError` that names the column.
+- Rainclouds where every value is the same are no longer cut off.
+- d3: a category with a missing value keeps its place on the axis, and a line breaks at a missing value, as in Python.
+- Python: `stat="sum"` leaves out a bar when all of its values are missing. It was drawn as 0.
 - Documentation: the style guide is now the design guide, `docs/guide.html`, drawn with juneplot.
 
 ## 0.2.0 (2026-12-22)

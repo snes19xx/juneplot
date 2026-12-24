@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib import font_manager as fm
 from matplotlib.colors import BoundaryNorm, LinearSegmentedColormap, ListedColormap, to_rgb
+from matplotlib.legend import Legend
 from matplotlib.patches import Polygon, Rectangle
 from matplotlib.text import Text
 from matplotlib.transforms import Bbox
@@ -393,6 +394,11 @@ def _data_axes(fig):
     return out
 
 
+def _legends(ax):
+    """Every legend on ax, also those kept with add_artist."""
+    return [a for a in ax.get_children() if isinstance(a, Legend)]
+
+
 def data_mask(fig, ax):
     """Boolean image (figure pixels) of where ax draws data. Hides text, legends, grid, ticks,
     spines, furniture and the axes background, renders once, then restores everything."""
@@ -421,7 +427,7 @@ def data_mask(fig, ax):
     hide(ax.xaxis)
     hide(ax.yaxis)
     for a in ax.get_children():
-        if isinstance(a, Text) or a is ax.get_legend() or _is_furniture(a):
+        if isinstance(a, (Text, Legend)) or _is_furniture(a):
             hide(a)
     fig.canvas.draw()
     rgba = np.asarray(fig.canvas.buffer_rgba()).astype(int)
@@ -438,7 +444,7 @@ def data_mask(fig, ax):
 def _elements(fig, renderer):
     """(label, bbox) for every legend, small axes and visible text that is not inside one of them."""
     els, inside = [], set()
-    legends = list(fig.legends) + [ax.get_legend() for ax in fig.axes if ax.get_legend()]
+    legends = list(fig.legends) + [lg for ax in fig.axes for lg in _legends(ax)]
     for lg in legends:
         els.append((f"legend '{lg.get_title().get_text() or 'untitled'}'", lg.get_window_extent(renderer), "box"))
         inside.update(id(t) for t in lg.findobj(Text))

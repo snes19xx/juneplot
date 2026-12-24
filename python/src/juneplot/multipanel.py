@@ -231,7 +231,7 @@ def _plan(given, style, legend_title):
     keyed = [f for f in given if f.key]
     scaled = [f for f in given if f.scale]
     if style is None:
-        plan["hide"] = [("key", "scale", "circles")] * len(given)
+        plan["hide"] = [("key", "scale", "circles", "all")] * len(given)
     key_fs = scale_fs = []
     if style == "auto":
         key_fs, scale_fs = _shared(given, "key"), _shared(given, "scale")
@@ -265,7 +265,7 @@ def _plan(given, style, legend_title):
         args = _one_scale(scale_fs, kind, legend_title)
         plan["hide"] = [h + ("scale",) if f in scale_fs else h for f, h in zip(given, plan["hide"])]
         plan["scale"] = [args["scale"] if f in scale_fs else None for f in given]
-        if kind in ("ladder", "ledger", "sigma"):
+        if kind in C.BESIDE:
             plan["side"] = lambda w: _scale_strip(w, kind, args)
         else:
             plan["bottom"] = lambda w: [_scale_strip(w, kind, args)]
@@ -300,7 +300,7 @@ def _one_palette(fs, given, plan):
             pins.update(f.key["cmap"])
             continue
         names += [lv for lv in f.key["cmap"] if lv not in names]
-        pal = f.call[1].get("palette")
+        pal = f.key.get("palette", f.call[1].get("palette"))
         if isinstance(pal, dict):
             pins.update({k: v for k, v in pal.items() if k not in pins})
         elif asked is None:
@@ -456,10 +456,11 @@ def _margins(f):
 def _redraw(cell, palette, options, letter):
     chart, args = cell["f"].call
     args = {**args, "width": cell["w"], "height": cell["h"]}
-    if palette:
+    layers = args.pop("maps", ())  # june.overlay
+    if palette and not layers:
         args["palette"] = palette
-    C._panel = dict(margins=cell["margins"], letter=letter, **options)
+    C._panel = dict(margins=cell["margins"], letter=letter, palette=palette, **options)
     try:
-        return chart(**args)
+        return chart(*layers, **args)
     finally:
         C._panel = None

@@ -123,6 +123,7 @@ const ANIMATED = {
   scatter: `june.scatter(dogs, {x: "weight", y: "lifespan", fit: "linear", animate: true})`,
   raincloud: `june.raincloud(lizards, {x: "species", y: "temp", animate: true})`,
   box: `june.box(chicks, {x: "colony", y: "mass", colour: "colony", animate: true})`,
+  ridgeline: `june.ridgeline(chicks, {x: "mass", y: "colony", animate: true})`,
   dumbbell: `june.dumbbell(arrivals, {x: "species", start: "day_1980", end: "day_2020", animate: true})`,
   heatmap: `june.heatmap(snowpack, {x: "year", y: "range", value: "change", center: 0, labels: true, animate: true})`,
   dot: `june.dot(lizards, {x: "species", y: "temp", error: "ci", animate: true})`,
@@ -322,3 +323,136 @@ test("a map's key moves into the corner that needs the least room", async () => 
   assert.deepEqual(got.problems, []);
   assert.ok(got.right > 0 && got.strip < 60, JSON.stringify(got));
 });
+
+// data with gaps, and overlays of two coloured maps
+
+const GAPPY = `const gappy = (v) => ["a", "b", "c"].map((k, i) => ({ k, w: i + 1, v: v[i] }));
+  const by = { bar: (d) => june.bar(d, {x: "k", y: "v"}), dot: (d) => june.dot(d, {x: "k", y: "v"}), line: (d) => june.line(d, {x: "w", y: "v"}),
+    scatter: (d) => june.scatter(d, {x: "w", y: "v"}), histogram: (d) => june.histogram(d, {x: "v"}), box: (d) => june.box(d, {x: "k", y: "v"}),
+    raincloud: (d) => june.raincloud(d, {x: "k", y: "v"}), dumbbell: (d) => june.dumbbell(d, {x: "k", start: "w", end: "v"}),
+    heatmap: (d) => june.heatmap(d, {x: "k", y: "w", value: "v"}) };`;
+for (const name of ["bar", "dot", "line", "scatter", "histogram", "box", "raincloud", "dumbbell", "heatmap"]) {
+  test(`${name} refuses data with nothing to draw`, async () => {
+    assert.match((await draw(`by.${name}([])`, GAPPY)).error ?? "", /no rows/);
+    assert.match((await draw(`by.${name}(gappy([null, null, null]))`, GAPPY)).error ?? "", /is missing/);
+    if (name !== "heatmap") assert.match((await draw(`by.${name}(gappy([1, Infinity, 2]))`, GAPPY)).error ?? "", /"v" holds infinite values/);
+  });
+}
+
+test("a missing bar keeps its place", async () => {
+  for (const stat of ["mean", "sum"]) {
+    const { text } = await draw(`june.bar(gappy([3, null, 5]), {x: "k", y: "v", stat: "${stat}", barlabels: true, ylabel: null, xlabel: null})`, GAPPY);
+    assert.deepEqual(text.filter((t) => "abc".includes(t)), ["a", "b", "c"]);
+    assert.equal(await page.locator('svg [clip-path] rect').count(), 2);
+  }
+});
+
+test("a line breaks at a missing value and is named at its last known one", async () => {
+  const rows = `[1, 2, 3, 4, 5].flatMap((x) => [{x, g: "a", v: x === 3 || x === 5 ? null : x}, {x, g: "b", v: 10 - x}])`;
+  const got = await draw(`june.line(${rows}, {x: "x", y: "v", colour: "g", legend: "direct"})`, "");
+  assert.deepEqual(got.problems, []);
+  const paths = await page.evaluate(`[...document.querySelectorAll('svg path[stroke-linejoin="round"]')].map((p) => p.getAttribute("d"))`);
+  assert.deepEqual(paths.map((d) => d.split("M").length - 1), [2, 1]);
+  assert.ok(paths.every((d) => !d.includes("NaN")));
+});
+
+test("a raincloud of one value shows its whole shape", async () => {
+  for (const value of [0, 3, 4000]) {
+    const inside = await page.evaluate(`(() => { const rows = d3.range(12).map((i) => ({ g: "ab"[i % 2], v: ${value} }));
+      const f = june.raincloud(rows, {x: "g", y: "v"}); document.body.replaceChildren(f);
+      const clip = f.querySelector("clipPath rect").getBBox(); const cloud = f.querySelector("[clip-path] path").getBBox();
+      return cloud.y >= clip.y && cloud.y + cloud.height <= clip.y + clip.height; })()`);
+    assert.ok(inside, `${value}`);
+  }
+});
+
+const OVER = `const cell = (i) => { const [x, y] = [-79.5 + (i % 6) * 0.03, 43.6 + Math.floor(i / 6) * 0.02];
+    return { type: "Feature", properties: { n: i, kind: "abc"[i % 3], one: 1 }, geometry: { type: "Polygon",
+      coordinates: [[[x, y], [x, y + 0.02], [x + 0.03, y + 0.02], [x + 0.03, y], [x, y]]] } }; };
+  const cells = { type: "FeatureCollection", features: d3.range(24).map(cell) };
+  const stops = { type: "FeatureCollection", features: d3.range(24).map((i) => ({ type: "Feature",
+    properties: { riders: (i + 1) * 100, line: "xy"[i % 2], kind: "cd"[i % 2] }, geometry: { type: "Point",
+      coordinates: [-79.485 + (i % 6) * 0.03, 43.61 + Math.floor(i / 6) * 0.02] } })) };
+  const pal = june.colours("convocation");`;
+const fills = () => page.evaluate(`(() => { const of = (s) => [...new Set([...document.querySelectorAll("svg [clip-path] " + s)].map((e) => e.getAttribute("fill")))];
+  return { land: of("path[stroke-linejoin]"), dots: of("circle") }; })()`);
+const palette = () => page.evaluate('june.colours("convocation")');
+
+for (const a of ["keybox", "plate", "inline"]) {
+  for (const b of ["keybox", "plate", "inline"]) {
+    test(`an overlay keeps both keys: ${a} and ${b}`, async () => {
+      const got = await draw(`june.overlay(june.map(cells, {colour: "kind", legend: "${a}", legend_title: "Land"}),
+        june.map(stops, {colour: "line", legend: "${b}", legend_title: "Stop"}), {title: "Both"})`, OVER);
+      assert.deepEqual(got.error ?? got.problems, []);
+      for (const word of ["Land", "a", "b", "c", "Stop", "x", "y"]) assert.ok(got.text.includes(word), `${word} in ${got.text}`);
+    });
+  }
+}
+
+for (const a of ["classbar", "ladder", "histogram", "ledger"]) {
+  for (const b of ["classbar", "ruler", "ledger"]) {
+    test(`an overlay keeps both scales: ${a} and ${b}`, async () => {
+      const got = await draw(`june.overlay(june.map(cells, {colour: "n", legend: "${a}", legend_title: "Cells"}),
+        june.map(stops, {colour: "riders", legend: "${b}", legend_title: "Riders"}))`, OVER);
+      assert.deepEqual(got.error ?? got.problems, []);
+      assert.ok(got.text.includes("Cells") && got.text.includes("Riders"), got.text.join());
+    });
+  }
+}
+
+test("overlay colours go on where the first map stopped", async () => {
+  const pal = await palette();
+  const colours = async (a, b) => { const { error } = await draw(`june.overlay(june.map(cells, ${a}), june.map(stops, ${b}))`, OVER); assert.equal(error, undefined); return fills(); };
+  assert.deepEqual(await colours('{colour: "kind"}', '{colour: "line"}'), { land: pal.slice(0, 3), dots: pal.slice(3, 5) });
+  assert.deepEqual((await colours('{colour: "kind"}', '{size: "riders"}')).dots, [pal[3]]);
+  assert.deepEqual((await colours('{colour: "n"}', '{colour: "line"}')).dots, pal.slice(1, 3));
+  assert.deepEqual((await colours('{colour: "kind"}', '{colour: "line", palette: ["#111111", "#eeeeee"]}')).dots, ["#111111", "#eeeeee"]);
+  assert.deepEqual((await colours('{colour: "kind"}', '{colour: "kind"}')).dots, pal.slice(2, 4));
+  const { text } = await draw('june.overlay(june.map(cells, {colour: "kind"}), june.map(stops, {colour: "kind"}))', OVER);
+  assert.equal(text.filter((t) => t === "kind").length, 1);
+  assert.ok(text.includes("d"));
+});
+
+test("an overlay goes in a multipanel", async () => {
+  const both = 'june.overlay(june.map(cells, {colour: "kind"}), june.map(stops, {colour: "line"}))';
+  const got = await draw(`june.multipanel(${both}, june.map(cells, {colour: "kind"}))`, OVER);
+  assert.deepEqual(got.error ?? got.problems, []);
+  assert.equal(got.text.filter((t) => t === "a").length, 1);
+  assert.ok(got.text.includes("line") && got.text.includes("x"));
+  assert.ok(!(await draw(`june.multipanel(${both}, {legend: null})`, OVER)).text.includes("x"));
+});
+
+test("maps of one value and of one point are drawn", async () => {
+  assert.deepEqual((await draw('june.map(cells, {colour: "one"})', OVER)).problems, []);
+  assert.deepEqual((await draw('june.heatmap(d3.cross("ab", "xyz", (a, b) => ({a, b, v: 1})), {x: "a", y: "b", value: "v"})', "")).problems, []);
+  const shape = (more) => page.evaluate(`(() => { ${OVER} const m = june.map(stops.features[0]${more}).june.spec.map;
+    return (m.box[0][1] - m.box[0][0]) * m.metres; })()`);
+  const alone = await shape("");
+  assert.ok(alone > 900 && alone < 1100, `${alone} m`);
+  assert.ok(await shape(", {base: cells}") > 10000);
+});
+
+const TEMPS = `const months = ["Jan", "Mar", "May", "Jul", "Sep", "Nov"];
+  const temps = [-6, 2, 13, 22, 16, 5].flatMap((m, i) => { const r = d3.randomNormal.source(d3.randomLcg(0.1 * i))(m, 4.5);
+    return d3.range(150).map(() => ({ month: months[i], temp: r() })); });`;
+test("ridgelines are clean, run down the page and share one scale", async () => {
+  for (const size of [9, 13]) {
+    await page.evaluate(`june.use({size: ${size}})`);
+    for (const more of ["", ', width: "half"', ", overlap: 0.8", ', colour: "month"', ", bandwidth: 1", ", xlim: [-10, 30]"]) {
+      const got = await draw(`june.ridgeline(temps, {x: "temp", y: "month", title: "Daily temperature by month", unit: "°C"${more}})`, TEMPS);
+      assert.deepEqual(got.error ?? got.problems, [], more);
+    }
+  }
+  await page.evaluate("june.use()");
+  const got = await draw('june.ridgeline(temps, {x: "temp", y: "month", overlap: 2})', TEMPS);
+  assert.deepEqual(got.text.filter((t) => /^[A-Z][a-z]{2}$/.test(t)), ["Jan", "Mar", "May", "Jul", "Sep", "Nov"]);
+  const boxes = await page.evaluate(`[...document.querySelectorAll('svg [clip-path] path[fill]:not([fill="none"])')].map((p) => { const b = p.getBBox(); return [b.y, b.y + b.height]; })`);
+  const row = boxes[1][1] - boxes[0][1];
+  assert.equal(boxes.length, 6);
+  assert.ok(Math.abs(Math.max(...boxes.map(([a, b]) => b - a)) / row - 2) < 0.01);
+});
+for (const [options, words] of [['{x: "month", y: "temp"}', /x: takes the numbers/], ['{x: "temp", y: "month", overlap: 0}', /overlap:/],
+  ['{x: "temp", y: "month", bandwidth: -1}', /bandwidth:/], ['{x: "temp", y: "month", ylim: [0, 1]}', /xlim:/],
+  ['{x: "temp", y: "month", colour: "temp"}', /colour: "month"/]]) {
+  test(`refused: june.ridgeline ${options}`, async () => assert.match((await draw(`june.ridgeline(temps, ${options})`, TEMPS)).error ?? "", words));
+}

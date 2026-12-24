@@ -1,6 +1,6 @@
 // One chart's layout: margins, scales, ticks and legends, then painting. All lengths in points.
 import * as d3 from "d3";
-import { centred, circlesLegend, keyItems, keyLegend, scaleLegend, statsLegend } from "./legends.mjs";
+import { centred, circlesLegend, keyItems, keyLegend, scaleLegend, statsLegend, together } from "./legends.mjs";
 import { still } from "./motion.mjs";
 import { multiples, numberFormat, textFormat, ticks } from "./numbers.mjs";
 import { scaleBar } from "./maps.mjs";
@@ -15,7 +15,7 @@ const inside = (v, lim) => v >= Math.min(...lim) - 1e-9 && v <= Math.max(...lim)
 function axisTicks(axis, length) {
   if (axis.names) {
     const major = axis.names.map((_, i) => i + (axis.offset ?? 0));
-    return { major, minor: d3.range(-0.5, axis.names.length).filter((v) => inside(v, axis.lim)), labels: axis.names };
+    return { major, minor: axis.minor ?? d3.range(-0.5, axis.names.length).filter((v) => inside(v, axis.lim)), labels: axis.names };
   }
   if (axis.dates) {
     const scale = d3.scaleUtc().domain(axis.lim);
@@ -119,15 +119,15 @@ function underTheLeft(bar, { x0, y0, x1, y1 }, marks) {
 
 // layout
 
-function framedLegends(spec, legend, hide, width) {
+function framedLegends(spec, keys, hide, width) {
   const out = [];
-  const items = keyItems(spec);
-  if (FRAMED.includes(legend)) {
-    const column = spec.key && !spec.key.fixed ? spec.key.column : "";
-    const [text, place] = [spec.options.legend_title].flat();
+  for (const k of keys.filter((q) => FRAMED.includes(q.legend))) {
+    const items = keyItems(k);
+    const column = k.key && !k.key.fixed ? k.key.column : "";
+    const [text, place] = [k.legendTitle].flat();
     const title = [text ?? column, place ?? "center"];
     // one row first, then folded
-    out.push([items.length, items.length > 3 ? 2 : 1].map((most) => keyLegend(items, width - 2 * clear(), legend, title, most)));
+    out.push([items.length, items.length > 3 ? 2 : 1].map((most) => keyLegend(items, width - 2 * clear(), k.legend, title, most)));
   }
   if (spec.circles && !hide.includes("circles")) out.push([circlesLegend(spec.circles)]);
   for (const l of spec.framed ?? []) {
@@ -160,6 +160,10 @@ export function layout(spec, w, h, panel = null) {
   const xlabel = panel?.noX ? "" : spec.xlabel;
   const ylabel = panel?.noY ? "" : spec.ylabel;
   const legend = hide.includes("key") ? null : spec.legend;
+  const all = !hide.includes("all");
+  const keys = [{ key: spec.key, extra: spec.extra, legend, legendTitle: spec.legendTitle ?? spec.options.legend_title },
+    ...(all ? spec.moreKeys ?? [] : [])];
+  const scales = [...(hide.includes("scale") ? [] : [spec]), ...(all ? spec.moreScales ?? [] : [])].filter((q) => q.scaleLegend);
   const c = clear();
   const bands = [];
   let barBelow = 0;  // how far the scale bar reaches under the map
@@ -172,11 +176,12 @@ export function layout(spec, w, h, panel = null) {
     const [slid, full] = [bands.filter((b) => b.side), bands.filter((b) => !b.side)];
     const banded = d3.sum(full, (b) => b.legend.h + 3 * c) + (d3.max(slid, (b) => (b.side === "top" ? b.extra : 0)) ?? 0);
     const keyBelow = d3.max(slid, (b) => (b.side === "bottom" ? b.extra : 0)) ?? 0;
-    const scaleKey = spec.scaleLegend && !hide.includes("scale")
-      ? scaleLegend(spec.scaleLegend, spec.scale, w - m.left - m.right, w) : null;
+    const scaleKeys = scales.map((q) => scaleLegend(q.scaleLegend, q.scale, w - m.left - m.right, w));
+    const sideKey = together(scaleKeys.filter((l) => l.side), 18, true);
+    const under = together(scaleKeys.filter((l) => !l.side), 10);
     let tall = grow ? h + banded : h;
     if (spec.map && grow && !spec.options.height) tall = m.top + m.bottom + (w - m.left - m.right) * Math.min(spec.map.shape, 1.15);
-    if (grow && scaleKey?.side) tall = Math.max(tall, scaleKey.h + 21.6);
+    if (grow && sideKey) tall = Math.max(tall, sideKey.h + 21.6);
     const [pw, ph] = [w - m.left - m.right, tall - m.top - m.bottom];
     const x = { ...spec.x, isX: true, format: spec.x.valued && (spec.formatX || !spec.y.valued) ? spec.options.format : null };
     const y = { ...spec.y, format: spec.y.valued ? spec.options.format : null };
@@ -187,12 +192,13 @@ export function layout(spec, w, h, panel = null) {
     if (spec.map) [x.lim, y.lim] = widened(spec.map.box, pw, ph);
     const metres = spec.map ? spec.map.metres / spec.map.stretch : 1;
     const bar = spec.map?.bar && !hide.includes("scalebar") ? scaleBar(spec.map.bar, pw, (x.lim[1] - x.lim[0]) * metres, (spec.map.box[0][1] - spec.map.box[0][0]) * metres) : null;
-    const under = scaleKey && !scaleKey.side ? scaleKey : null;
-    const together = barBelow > 0 && under && bar.w + 24 + under.w <= pw;
+    const oneRow = barBelow > 0 && under && bar.w + 24 + under.w <= pw;
     const [tx, ty] = [axisTicks(x, pw), axisTicks(y, ph)];
     const sx = d3.scaleLinear(x.lim, [m.left, m.left + pw]);
     const fit = panel || spec.bare ? fitLabels(tx, sx, !!x.names, small) : { lines: tx.labels.map((t) => [t]), turn: 0 };
-    const inline = legend === "inline" ? keyLegend(keyItems(spec), pw, null, spec.options.legend_title ?? "") : null;
+    // the first map's row is nearest the chart
+    const inline = together(keys.filter((k) => k.legend === "inline").map((k) => keyLegend(keyItems(k), pw, null, k.legendTitle ?? ""))
+      .toReversed(), 8);
 
     const lastWide = d3.max(fit.lines.at(-1) ?? [""], (t) => textWidth(t, small)) ?? 0;
     const over = fit.turn || !tx.major.length ? 0 : sx(tx.major.at(-1) ?? 0) + lastWide / 2 - (m.left + pw);
@@ -201,10 +207,10 @@ export function layout(spec, w, h, panel = null) {
       : (d3.max(fit.lines, (l) => l.length) ?? 1) * 1.2 * small;
     const lean = fit.turn ? d3.max(fit.lines, ([t], i) => textWidth(t, small) * Math.SQRT1_2 - (sx(tx.major[i]) - m.left)) : 0;
     const yWide = d3.max(ty.labels, (t) => textWidth(t, small)) ?? 0;
-    const rows = together ? Math.max(under.h, barBelow) + 8 : (barBelow ? barBelow + 4 : 0) + (under ? under.h + (spec.map ? 10 : 14) : 0);
+    const rows = oneRow ? Math.max(under.h, barBelow) + 8 : (barBelow ? barBelow + 4 : 0) + (under ? under.h + (spec.map ? 10 : 14) : 0);
     const next = {
       left: (spec.map ? pad : Math.max(pad + (parts(ylabel).length ? 1.25 * s + 3 : 0) + yWide + 3.5, pad + lean)) + more.left,
-      right: pad + Math.max(0, over, names) + (scaleKey?.side ? scaleKey.w + 18 : 0) + more.right,
+      right: pad + Math.max(0, over, names) + (sideKey ? sideKey.w + 18 : 0) + more.right,
       top: Math.max(pad + (title.length ? title.length * 1.2 * titleSize + 6 : 0.4 * small) + (inline ? inline.h + 6 : 0), beside ? beside.h + 5 : 0)
         + banded + more.top,
       bottom: pad + (spec.map ? 0 : 3.5) + labelTall + (parts(xlabel).length ? 1.4 * s + 2 : 0)
@@ -224,7 +230,7 @@ export function layout(spec, w, h, panel = null) {
       const reach = Math.max(0, barAt[1] + bar.h - area.y1);
       if (Math.abs(reach - barBelow) > 0.05) [barBelow, opened] = [reach, true];
     }
-    framedLegends(spec, legend, hide, area.x1 - area.x0).forEach((shapes, i) => {
+    framedLegends(spec, keys, hide, area.x1 - area.x0).forEach((shapes, i) => {
       const band = bands.find((b) => b.i === i);
       if (band && !band.side) return;
       const placed = [...barBox, ...spots.map(({ at, legend: l }) => [at[0], at[1], at[0] + l.w, at[1] + l.h])];
@@ -248,7 +254,7 @@ export function layout(spec, w, h, panel = null) {
       }
       if (shapes[0].inset) {
         const [l, x] = [shapes[0], bar ? barAt[0] + bar.left : area.x0];
-        const keyLeft = !under ? Infinity : together ? area.x1 - under.w : centred(under, area.x0, area.x1);
+        const keyLeft = !under ? Infinity : oneRow ? area.x1 - under.w : centred(under, area.x0, area.x1);
         const y = area.y1 + (x + l.w + 12 > keyLeft ? rows + 4 : barBelow + 8);
         const extra = Math.max(0, y + l.h - area.y1 - rows);
         opened ||= !inset || Math.abs(inset.extra - extra) > 0.05;
@@ -276,8 +282,8 @@ export function layout(spec, w, h, panel = null) {
       top -= b.legend.h + 3 * c;
       spots.push({ at: [area.x1 - c - b.legend.w, top + c], legend: b.legend });
     }
-    out = { spec, w, h: tall, m, x, y, tx, ty, fit, title, titleSize, xlabel, ylabel, legend, inline, labelTall, more, spots, scaleKey,
-      banded, bar, barAt, together, extra: inset?.extra ?? 0 };
+    out = { spec, w, h: tall, m, x, y, tx, ty, fit, title, titleSize, xlabel, ylabel, legend, inline, labelTall, more, spots, sideKey, under,
+      banded, bar, barAt, oneRow, extra: inset?.extra ?? 0 };
     if (settled && !opened && pass > 1) break;
   }
   return out;
@@ -339,8 +345,8 @@ export function paint(sheet, l, x0, y0) {
     legend.paint(sheet, x0 + at[0], y0 + at[1], legend, corners)?.forEach?.((el) => move.fade(el, 1.2));
   }
   l.bar?.paint(sheet, x0 + l.barAt[0], y0 + l.barAt[1], move);
-  if (l.scaleKey?.side) l.scaleKey.paint(sheet, x0 + w - 0.5 * s - l.scaleKey.w, Math.max(y0 + 7, (top + bottom - l.scaleKey.h) / 2));
-  else if (l.scaleKey) l.scaleKey.paint(sheet, l.together ? right - l.scaleKey.w : spec.map ? centred(l.scaleKey, left, right) : left, y0 + h - 5 - l.extra - l.scaleKey.h);
+  if (l.sideKey) l.sideKey.paint(sheet, x0 + w - 0.5 * s - l.sideKey.w, Math.max(y0 + 7, (top + bottom - l.sideKey.h) / 2));
+  if (l.under) l.under.paint(sheet, l.oneRow ? right - l.under.w : spec.map ? centred(l.under, left, right) : left, y0 + h - 5 - l.extra - l.under.h);
 }
 
 function direct(sheet, ends, sx, sy, move) {

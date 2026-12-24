@@ -3,8 +3,8 @@
 from .core import *  # noqa: F401,F403
 from .core import PALETTES  # noqa: F401
 from .charts import (  # noqa: F401
-    Figure, JuneError, bar, box, colours, dot, dumbbell, heatmap, histogram, line, plot, raincloud, save, scatter,
-    use,
+    Figure, JuneError, bar, box, colours, dot, dumbbell, heatmap, histogram, line, plot, raincloud, ridgeline, save,
+    scatter, use,
 )
 from .charts import list  # noqa: A004,F401
 from .maps import map, overlay  # noqa: A004,F401

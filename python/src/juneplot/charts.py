@@ -45,6 +45,7 @@ CHARTS = {
     "dumbbell": "compare two values per category (before and after)",
     "heatmap": "show a number across two categories",
     "raincloud": "show the shape, spread and every value per category",
+    "ridgeline": "show how a distribution changes over an ordered series, such as months",
     "map": "draw polygons, points, lines or a raster (needs geopandas)",
     "overlay": "draw maps on top of each other: june.overlay(a, b)",
     "multipanel": "put several charts in one figure: june.multipanel(a, b) or june.multipanel([a, b], [c])",
@@ -52,7 +53,8 @@ CHARTS = {
 ERRORS = {
     "column": ("JuneError", "a column name that isn't in the data; the message suggests the nearest and lists them"),
     "not a name": ("JuneError", "a column given as values, y=df[\"canopy\"], instead of its name as text"),
-    "numbers": ("JuneError", "a column that must hold numbers holds text"),
+    "numbers": ("JuneError", "a column that must hold numbers holds text or infinite values"),
+    "empty": ("JuneError", "data with no rows, or with only missing values in a column the chart needs"),
     "data": ("JuneError", "data that isn't a DataFrame or a dict of columns"),
     "choice": ("JuneError", "an argument outside its choices: orient, stat, error, band, fit, width, legend, classes"),
     "palette": ("JuneError", "an unknown palette, one of the wrong kind, or fewer colours than groups"),
@@ -358,11 +360,12 @@ def _explain(problems):
 
 def _frame(data):
     import pandas as pd
-    if isinstance(data, pd.DataFrame):
-        return data
-    if isinstance(data, dict):
-        return pd.DataFrame(data)
-    raise JuneError("data must be a pandas DataFrame or a dict of columns, for example {'x': [...], 'y': [...]}")
+    if not isinstance(data, (pd.DataFrame, dict)):
+        raise JuneError("data must be a pandas DataFrame or a dict of columns, for example {'x': [...], 'y': [...]}")
+    df = data if isinstance(data, pd.DataFrame) else pd.DataFrame(data)
+    if not len(df):
+        raise JuneError("the data has no rows")
+    return df
 
 
 def _col(df, name, role):
@@ -378,10 +381,23 @@ def _col(df, name, role):
     return name
 
 
-def _numeric(df, name, role):
+def _numeric(df, name, role, finite=True):
     import pandas as pd
     if not pd.api.types.is_numeric_dtype(df[name]):
         raise JuneError(f"{role}='{name}' must hold numbers, but it holds {df[name].dtype} values")
+    if finite and np.isinf(df[name].to_numpy(dtype=float, na_value=np.nan)).any():
+        raise JuneError(f"{role}='{name}' holds infinite values, often from a division by zero; replace them or leave those rows out")
+
+
+def _filled(df, *names):
+    """The rows with a value in every named column."""
+    d = df.dropna(subset=builtins.list(names))
+    if len(d):
+        return d
+    for name in names:
+        if df[name].isna().all():
+            raise JuneError(f"every value of '{name}' is missing")
+    raise JuneError(f"no row has a value in all of {', '.join(names)}")
 
 
 def _orient(o):
@@ -414,8 +430,9 @@ def _levels(series, order):
     return [v for v in order if v in present]
 
 
-def _cat_colours(levels, palette):
-    """One colour per level: a palette id, a list of hexes, or a dict pinning entities to colours."""
+def _cat_colours(levels, palette, used=0):
+    """One colour per level: a palette id, a list of hexes, or a dict pinning entities to colours. The default
+    palette starts after its first `used` colours, and goes round when it runs out."""
     if isinstance(palette, dict):
         rest = [c for c in core.colors(_palettes["categorical"]) if c not in palette.values()]
         out, i = {}, 0
@@ -437,7 +454,8 @@ def _cat_colours(levels, palette):
     if len(levels) > len(cols):
         raise JuneError(f"{len(levels)} groups but the palette has {len(cols)} colours; "
                         "group fewer categories, or pass palette= with more colours")
-    return dict(zip(levels, cols))
+    k = used % len(cols) if palette is None else 0
+    return dict(zip(levels, cols[k:] + cols[:k]))
 
 
 def _known(pid):
@@ -492,7 +510,8 @@ def _summarise(df, keys, y, stat, error, role="error"):
         raise JuneError(f"{role}='{error}' is the spread of the values around their mean, which says nothing "
                         f"about a {stat}; drop {role}=, or use stat='mean' or 'median'")
     g = df.groupby(keys, sort=False, dropna=True)[y]
-    out = g.agg(stats[stat]).rename("value").to_frame()
+    total = g.sum(min_count=1) if stat == "sum" else g.agg(stats[stat])  # pandas sums nothing to 0
+    out = total.rename("value").to_frame()
     if error in ("sd", "se", "ci"):
         out["err"] = g.agg(lambda s: _spread(s, error))
         if g.count().max() < 2:
@@ -681,6 +700,7 @@ _ALIASES = {"inlinekey": "inline", "directlabels": "direct", "box": "keybox", "c
 SMOOTH = ("colourbar", "ruler")
 CLASSED = ("classbar", "ladder", *SMOOTH, "histogram", "dotstrip", "wedge", "ledger")
 DIVERGING = ("polarity", "sigma")
+BESIDE = ("ladder", "ledger", "sigma")
 
 
 def _legend_choice(legend, default, allowed):
@@ -761,10 +781,23 @@ def _frame_legend(leg, style):
         fr.set_linewidth(1.0)
 
 
+def _keep_legends(ax):
+    """Hold on to the legend already on ax: ax.legend() drops the one before."""
+    old = ax.get_legend()
+    if old:
+        ax.legend_ = None
+        ax.add_artist(old)
+        old.set_clip_on(False)
+
+
 def _inline(fig, ax, handles, labels, title, symbol, align="center"):
-    """The juneplot legend: one centred row between the title and the chart."""
-    kw = dict(loc="lower center", bbox_to_anchor=(0.5, 1.0), frameon=False, borderaxespad=0.6, alignment=align,
-              columnspacing=2.2, handlelength=1.8 if symbol in ("linedot", "line") else 1.0, handleheight=1.0)
+    """The juneplot legend: one centred row between the title and the chart, above any row already there."""
+    _keep_legends(ax)
+    fig.canvas.draw()
+    under = max([(leg.get_window_extent().y1 - ax.bbox.y1) * 72 / fig.dpi for leg in core._legends(ax)
+                 if not hasattr(leg, "june_box")], default=0)
+    kw = dict(loc="lower center", bbox_to_anchor=(0.5, 1.0), frameon=False, alignment=align,
+              borderaxespad=0.6 + under / mpl.rcParams["legend.fontsize"], columnspacing=2.2, handlelength=1.8 if symbol in ("linedot", "line") else 1.0, handleheight=1.0)
     ncol = len(handles)
     while True:
         leg = ax.legend(handles, labels, title=title, ncol=ncol, **kw)
@@ -773,7 +806,7 @@ def _inline(fig, ax, handles, labels, title, symbol, align="center"):
             break
         leg.remove()
         ncol = math.ceil(ncol / 2) if ncol > 2 else 1
-    rise = leg.get_window_extent().height * 72 / fig.dpi
+    rise = under + leg.get_window_extent().height * 72 / fig.dpi
     pad = mpl.rcParams["axes.titlepad"] + rise + 4
     ax.set_title(ax.get_title(), pad=pad)
     _layout(fig)
@@ -789,6 +822,7 @@ def _inline(fig, ax, handles, labels, title, symbol, align="center"):
 
 def _inside(fig, ax, handles, labels, title, style, symbol, align="center"):
     """A framed legend in empty space inside the chart, or under it when there is none."""
+    _keep_legends(ax)
     kw = {**_legend_kw(style, symbol, len(handles)), "alignment": align}
     shapes = []  # one row first (shallow, so a band for it is thin), then the folded columns
     for ncol in dict.fromkeys([len(handles), kw.get("ncol", 1)]):
@@ -950,7 +984,6 @@ def _room_for(ax, w_px, h_px):
         if spot:
             spine.set_bounds(*ends)
             _cut_grid(ax, axis_name, *ends)
-            leg = ax.get_legend()
             up = band * fig.dpi / ax.bbox.height if side == "bottom" else 0
             if up:
                 # the map moved up in its axes, and what was placed on it goes with it
@@ -958,12 +991,13 @@ def _room_for(ax, w_px, h_px):
                     q = a.get_position()
                     if a is not ax and q.y0 < ax.get_position().y1:
                         a.set_position([q.x0, q.y0 + band / fig.get_figheight(), q.width, q.height])
-            if side in ("top", "bottom") and hasattr(leg, "june_box"):
-                # keep a legend placed earlier where it was
-                x, y, w, h = leg.june_box
-                r = 1 - band * fig.dpi / ax.bbox.height
-                leg.june_box = (x, y * r + up, w, h * r)
-                leg.set_bbox_to_anchor(leg.june_box, ax.transAxes)
+            for leg in core._legends(ax) if side in ("top", "bottom") else ():
+                if hasattr(leg, "june_box"):
+                    # keep a legend placed earlier where it was
+                    x, y, w, h = leg.june_box
+                    r = 1 - band * fig.dpi / ax.bbox.height
+                    leg.june_box = (x, y * r + up, w, h * r)
+                    leg.set_bbox_to_anchor(leg.june_box, ax.transAxes)
             return spot
         _restore(fig, ax, set_, axis, saved)
     return None
@@ -1420,7 +1454,7 @@ def _finish(f, *specs):
         _layout(fig)
     order = ("barlabels", "direct", "inline", *CLASSED, *DIVERGING, "scalebar", "keybox", "plate", "circles", "lines", "bisquare",
              "bidiamond", "inset", "north", "placenames", "stats")
-    plates = []
+    plates, rows = [], []
     for sp in sorted(specs, key=lambda d: order.index(d["style"])):
         st = sp["style"]
         if st == "barlabels":
@@ -1434,6 +1468,7 @@ def _finish(f, *specs):
             h, lab = h + [e[0] for e in sp.get("extra", ())], lab + [e[1] for e in sp.get("extra", ())]
             _inline(fig, ax, h, lab, sp.get("title"), sp["symbol"], sp.get("align", "center"))
         elif st in CLASSED + DIVERGING:
+            low, placed = fig.subplotpars.bottom, builtins.list(fig.axes)
             if st in ("classbar", "ladder"):
                 cax = (_class_bar if st == "classbar" else _ladder)(fig, ax, *sp["classes"])
             else:
@@ -1441,7 +1476,12 @@ def _finish(f, *specs):
             if sp.get("missing"):
                 maps.no_data_key(cax, st)
             if f.map:
-                maps.centre_legend(f, cax)
+                if st not in BESIDE:
+                    # each new one takes the bottom row
+                    maps._shift([a for row in rows for a in row], 0, fig.subplotpars.bottom - low)
+                    rows.append([cax, *(a for a in fig.axes if a not in placed and a is not cax)])
+                for row in rows:
+                    maps.centre_legend(f, row)
         elif st in ("keybox", "plate"):
             h, lab = _handles(sp["cmap"], sp["symbol"], st)
             h, lab = h + [e[0] for e in sp.get("extra", ())], lab + [e[1] for e in sp.get("extra", ())]
@@ -1526,7 +1566,8 @@ def _as_panel(f, specs):
     ax.set_title(_wrapped(title, f.fig.get_figwidth() - 0.2, mpl.rcParams["axes.titlesize"]))
     kind = lambda sp: ("scale" if "classes" in sp else "circles" if "sizes" in sp  # noqa: E731
                        else "key" if "cmap" in sp or sp["style"] == "direct" else sp["style"])
-    return [sp for sp in specs if kind(sp) not in _panel["hide"]]
+    hide = _panel["hide"]
+    return [sp for sp in specs if kind(sp) not in hide or (sp.get("own") and "all" not in hide)]
 
 
 def _keyed(legend, default, cmap, symbol, title, column, allowed=("inline", "keybox", "plate")):
@@ -1602,6 +1643,7 @@ def _categorical(mark, data, x, y, orient, colour, color, group, stack, error, s
     if stat != "count":
         _numeric(df, y, "y")
     grp = _col(df, _group_arg(colour, color, group), "colour")
+    _filled(df, *dict.fromkeys([x, y, *([grp] if grp else [])]))
     per_bar = grp == x
     if per_bar:
         if stack:
@@ -1865,6 +1907,7 @@ def line(data, x, y, colour=None, color=None, group=None, points=False, band=Non
     _numeric(df, y, "y")
     grp = _col(df, _group_arg(colour, color, group), "colour")
     keys = [grp, x] if grp else [x]
+    _filled(df, *keys, y)
     band_cols = None
     if isinstance(band, (tuple, builtins.list)):
         if len(band) != 2:
@@ -1896,8 +1939,9 @@ def line(data, x, y, colour=None, color=None, group=None, points=False, band=Non
             lo, hi = min(lo, np.nanmin(l_)), max(hi, np.nanmax(h_))
         ax.plot(xs, vals, color=c, zorder=3, marker="o" if points else None, ms=3.5)
         lo, hi = min(lo, np.nanmin(vals)), max(hi, np.nanmax(vals))
-        if len(xs):
-            ends[lv] = (xs[-1], vals[-1])
+        known = np.flatnonzero(np.isfinite(vals))
+        if len(known):
+            ends[lv] = (xs[known[-1]], vals[known[-1]])
 
     ax.set_ylim(*(ylim or _nice_limits(lo, hi)))
     ax.yaxis.set_major_formatter(_Numbers(format))
@@ -1945,7 +1989,7 @@ def scatter(data, x, y, colour=None, color=None, group=None, size=None, fit=None
         raise JuneError(f"fit='{fit}': use {', '.join(repr(k) for k in FITS)}, or leave it out")
     if corr not in (None, "spearman"):
         raise JuneError(f"corr='{corr}': use 'spearman'. For Pearson's r, fit='linear' shows R², which is r squared")
-    d = df.dropna(subset=[x, y])
+    d = _filled(df, x, y)
 
     fig, ax = _figure(width, height, 0.62)
     f = Figure(fig, ax, "scatter", title)
@@ -2171,8 +2215,14 @@ def _stat_text(row, fit, corr, show_n, show_p, group):
     return head + ", ".join(bits)
 
 
+def _one_value(v):
+    return v.max() - v.min() <= 1e-12 * np.abs(v).max()
+
+
 def _auto_breaks(v, classes, center=None):
     v = v[np.isfinite(v)]
+    if center is None and _one_value(v):
+        v = v[0] + np.array([-1, 1]) * (abs(v[0]) / 10 or 1)
     if center is not None:
         m = np.max(np.abs(v - center)) or 1
         half = max(2, classes // 2)
@@ -2233,6 +2283,8 @@ def _class_edges(v, breaks, classes, center=None, style=None):
         how = breaks.strip().lower().rstrip("s")
         if how not in ("quantile", "jenk", "round"):
             raise JuneError(f"breaks='{breaks}': use 'quantiles', 'jenks', 'round' or a list of class edges")
+        if how != "round" and _one_value(v):
+            how = "round"
         if how == "quantile":
             return _tidy_edges(np.quantile(v, np.linspace(0, 1, classes + 1)))
         if how == "jenk":
@@ -2280,7 +2332,9 @@ def _edge_fmt(edges):
     step = min(abs(b - a) for a, b in zip(edges, edges[1:]))
     if step >= 1 and all(float(e).is_integer() for e in edges):
         return "{:,.0f}"
-    d = max(1, int(math.ceil(-math.log10(step)))) if step < 1 else 1
+    d = max(1, int(math.ceil(-math.log10(step) - 1e-9))) if step < 1 else 1
+    exact = lambda k: all(abs(e * 10 ** k - round(e * 10 ** k)) < 1e-6 for e in edges)  # noqa: E731
+    d += not exact(d) and exact(d + 1)  # 0.025, 0.05, 0.075
     return "{:,.%df}" % d
 
 
@@ -2297,7 +2351,7 @@ def histogram(data, x, bins="auto", colour=None, color=None, group=None, density
     _col(df, x, "x")
     _numeric(df, x, "x")
     grp = _col(df, _group_arg(colour, color, group), "colour")
-    d = df.dropna(subset=[x])
+    d = _filled(df, x)
     edges = np.histogram_bin_edges(d[x].to_numpy(dtype=float), bins=bins)
 
     fig, ax = _figure(width, height)
@@ -2356,7 +2410,7 @@ def histogram(data, x, bins="auto", colour=None, color=None, group=None, density
 def _gaussian_kde(vals, grid, bandwidth=None):
     """Gaussian kernel density on a grid; Scott's rule for the bandwidth unless one is given."""
     v = vals[np.isfinite(vals)]
-    if len(v) < 2:
+    if len(v) < 2 and not bandwidth:
         raise JuneError("kde=True needs at least two values")
     bw = float(bandwidth) if bandwidth else 1.06 * v.std(ddof=1) * len(v) ** -0.2
     if bw <= 0:
@@ -2378,7 +2432,7 @@ def box(data, x, y, orient="v", points=True, colour=None, color=None, group=None
     grp = _group_arg(colour, color, group)
     if grp is not None and grp != x:
         raise JuneError(f"a box chart colours each box by its category: use colour='{x}', or leave colour out")
-    d = df.dropna(subset=[x, y])
+    d = _filled(df, x, y)
     cats = _levels(d[x], order)
     o = _orient(orient) or "v"
     user_lim = _value_limits(o, xlim, ylim, "box")
@@ -2445,7 +2499,7 @@ def raincloud(data, x, y, orient="v", points=True, colour=None, color=None, grou
     grp = _group_arg(colour, color, group)
     if grp is not None and grp != x:
         raise JuneError(f"a raincloud colours each category by itself: use colour='{x}', or leave colour out")
-    d = df.dropna(subset=[x, y])
+    d = _filled(df, x, y)
     cats = _levels(d[x], order)
     o = _orient(orient) or "v"
     user_lim = _value_limits(o, xlim, ylim, "raincloud")
@@ -2499,10 +2553,10 @@ def raincloud(data, x, y, orient="v", points=True, colour=None, color=None, grou
         ax.add_patch(rect)
         ax.plot(*put([i - box, i + box], [med, med]), color=_ink(), lw=1.6, zorder=6, solid_capstyle="butt")
 
-    # limits follow the data, not the kernel tails; data that starts at zero keeps a zero floor
-    pad = 0.03 * span
+    # limits follow the data, not the kernel tails, unless there is only one value
+    pad = 0.03 * span if np.ptp(allv) else bw
     lo_v = allv.min() - pad
-    lo_v = 0.0 if allv.min() >= 0 > lo_v else lo_v
+    lo_v = 0.0 if allv.min() >= 0 > lo_v and np.ptp(allv) else lo_v
     vlim = user_lim or _nice_limits(lo_v, allv.max() + pad)
     names = [str(c) for c in cats]
     pos = np.arange(n)
@@ -2525,6 +2579,56 @@ def raincloud(data, x, y, orient="v", points=True, colour=None, color=None, grou
 
 
 @_no_stray_figure
+def ridgeline(data, x, y, overlap=1.8, bandwidth=None, colour=None, color=None, group=None, order=None, palette=None,
+              title=None, xlabel="auto", ylabel="auto", unit=None, xunit=None, yunit=None, legend=None, width="full",
+              height=None, xlim=None, ylim=None, format=None):
+    """Show how a distribution changes over an ordered series: a density curve of x for each category of y, the
+    first at the top, all on one height scale. overlap= is how many rows the tallest curve reaches."""
+    df = _frame(data)
+    _col(df, x, "x")
+    _col(df, y, "y")
+    import pandas as pd
+    if not pd.api.types.is_numeric_dtype(df[x]) and pd.api.types.is_numeric_dtype(df[y]):
+        raise JuneError(f"x= takes the numbers and y= the categories in a ridgeline chart: use x='{y}', y='{x}'")
+    _numeric(df, x, "x")
+    grp = _group_arg(colour, color, group)
+    if grp is not None and grp != y:
+        raise JuneError(f"a ridgeline chart colours each ridge by its category: use colour='{y}', or leave colour out")
+    if isinstance(overlap, bool) or not isinstance(overlap, (int, float)) or not overlap > 0:
+        raise JuneError(f"overlap={overlap!r}: give a number above 0, the rows the tallest ridge reaches, for example overlap=1.8")
+    lims = _value_limits("h", xlim, ylim, "ridgeline")
+    d = _filled(df, x, y)
+    cats = _levels(d[y], order)
+    groups = [d[d[y] == c][x].to_numpy(dtype=float) for c in cats]
+    for c, g in zip(cats, groups):
+        if np.ptp(g) == 0 and bandwidth is None:
+            raise JuneError(f"a ridge needs at least two different values, but '{c}' has only one; leave it out, or set bandwidth=")
+    n = len(cats)
+    fig, ax = _figure(width, height or max(2.4, 0.42 * (n - 1 + overlap) + 1.1))
+    f = Figure(fig, ax, "ridgeline", title)
+    cmap = _cat_colours(cats, palette) if grp else dict.fromkeys(cats, _cat_colours(["_"], palette)["_"])
+
+    v = d[x].to_numpy(dtype=float)
+    ends = _grid_ends(ax.xaxis, v.min(), v.max(), integer=_is_years(d[x]))
+    ax.set_xlim(*(lims or ends))
+    t = np.linspace(*sorted(ax.get_xlim()), 512)
+    dens = [_gaussian_kde(g, t, bandwidth) for g in groups]
+    top = max(k.max() for k in dens) or 1.0
+    for i, (c, k) in enumerate(zip(cats, dens)):
+        edge = i - overlap * k / top
+        seen = k > 0.003 * top  # leaves the flat tails out
+        ax.fill_between(t, i, edge, where=seen, color=cmap[c], lw=0, zorder=2 + i / n)
+        ax.plot(t, np.where(seen, edge, np.nan), color=mpl.rcParams["axes.facecolor"], lw=1.2, zorder=2 + i / n)
+    ax.set_yticks(np.arange(n), [str(c) for c in cats])
+    ax.set_ylim(n - 0.8, min(i - overlap * k.max() / top for i, k in enumerate(dens)) - 0.1)
+    ax.xaxis.set_major_formatter(_Numbers(format, plain=_is_years(d[x])))
+    _grid(ax, y_value=False)
+    ax.yaxis.set_minor_locator(mpl.ticker.FixedLocator(np.arange(0.5, n - 1)))
+    _titles(ax, title, *_oriented("h", y, x, xlabel, ylabel, unit, xunit, yunit))
+    return _finish(f, _keyed(legend, None, cmap if grp else None, "square", None, y))
+
+
+@_no_stray_figure
 def dumbbell(data, x, start, end, labels=None, order=None, palette=None, title=None, xlabel="auto", ylabel="auto",
              unit=None, xunit=None, yunit=None, legend="auto", legend_title=None, width="full",
              height=None, xlim=None, ylim=None, format=None):
@@ -2534,7 +2638,7 @@ def dumbbell(data, x, start, end, labels=None, order=None, palette=None, title=N
     for c, r in ((start, "start"), (end, "end")):
         _col(df, c, r)
         _numeric(df, c, r)
-    d = df.dropna(subset=[x, start, end])
+    d = _filled(df, x, start, end)
     if d[x].duplicated().any():
         raise JuneError(f"each category in '{x}' needs one row for a dumbbell; some appear more than once")
     d = d.set_index(x)
@@ -2572,7 +2676,8 @@ def heatmap(data, x, y, value, breaks=None, classes=7, palette=None, center=None
     df = _frame(data)
     for c, r in ((x, "x"), (y, "y"), (value, "value")):
         _col(df, c, r)
-    _numeric(df, value, "value")
+    _numeric(df, value, "value", finite=False)
+    _filled(df.assign(**{value: df[value].replace([np.inf, -np.inf], np.nan)}), x, y, value)
     if not 5 <= classes <= 9 and breaks is None:
         raise JuneError("classes= should be between 5 and 9")
     s = _summarise(df, [y, x], value, stat, None)

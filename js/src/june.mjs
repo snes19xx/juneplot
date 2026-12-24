@@ -51,6 +51,7 @@ const CATALOGUES = {
     dumbbell: "compare two values per category (before and after)",
     heatmap: "show a number across two categories",
     raincloud: "show the shape, spread and every value per category",
+    ridgeline: "show how a distribution changes over an ordered series, such as months",
     map: "draw polygons, points or lines from GeoJSON",
     overlay: "draw maps on top of each other: june.overlay(a, b)",
     multipanel: "put several charts in one figure: june.multipanel(a, b) or june.multipanel([a, b], [c])",
@@ -128,6 +129,8 @@ export const histogram = chart("histogram", charts.histogram);
 export const box = chart("box", charts.box);
 /** Show the shape, the spread and every value per category. */
 export const raincloud = chart("raincloud", charts.raincloud);
+/** Show how a distribution changes over an ordered series: a density curve of x for each category of y. */
+export const ridgeline = chart("ridgeline", charts.ridgeline);
 /** Compare two values per category, such as before and after. */
 export const dumbbell = chart("dumbbell", charts.dumbbell);
 /** Show a number across two categories in classed colour. center: makes the palette diverging. */
@@ -156,7 +159,8 @@ export function overlay(...args) {
   for (const key of ["inset", "north", "extent"]) frame[key] ??= rest.map((q) => q[key]).find((v) => v != null);
   const layers = maps.flatMap((f) => f.june.spec.layers);
   const { base, outline, inset, north, extent, rotate, scalebar, crs } = frame;
-  return render("map", o, (opts, shared) => ({ ...compose(layers, { base, outline, inset, north, extent, rotate, scalebar, crs }, shared), layers }));
+  return render("map", o, (opts, shared) => ({ ...compose(layers, { base, outline, inset, north, extent, rotate, scalebar, crs },
+    { ...shared, palette: opts.palette }), layers }));
 }
 
 /** Charts in one figure: multipanel(a, b) side by side, multipanel([a, b], [c]) with each array a row.

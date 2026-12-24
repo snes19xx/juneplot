@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 import juneplot as june
-from juneplot import core
+from juneplot import charts, core
 
 rng = np.random.default_rng(1)
 DF = pd.DataFrame({
@@ -859,3 +859,141 @@ def test_error_caps_stay_small():
     for width in ("full", "half"):
         caps = [c for c in june.bar(d, x="k", y="v", error="e", width=width).ax.lines if c.get_marker() in ("_", "|")]
         assert caps and all(c.get_markersize() <= 6 and c.get_markeredgewidth() < 1 for c in caps)
+
+
+GAPPY = pd.DataFrame({"k": list("abc"), "v": [3.0, np.nan, 5.0], "w": [1.0, 2.0, 3.0]})
+BY_CHART = {
+    "bar": lambda d: june.bar(d, x="k", y="v"),
+    "dot": lambda d: june.dot(d, x="k", y="v"),
+    "line": lambda d: june.line(d, x="w", y="v"),
+    "scatter": lambda d: june.scatter(d, x="w", y="v"),
+    "histogram": lambda d: june.histogram(d, x="v"),
+    "box": lambda d: june.box(d, x="k", y="v"),
+    "raincloud": lambda d: june.raincloud(d, x="k", y="v"),
+    "dumbbell": lambda d: june.dumbbell(d, x="k", start="w", end="v"),
+    "heatmap": lambda d: june.heatmap(d, x="k", y="w", value="v"),
+}
+
+
+@pytest.mark.parametrize("name", BY_CHART)
+def test_data_with_nothing_to_draw_is_refused(name):
+    with pytest.raises(june.JuneError, match="no rows"):
+        BY_CHART[name](GAPPY.iloc[:0])
+    with pytest.raises(june.JuneError, match="missing"):
+        BY_CHART[name](GAPPY.assign(v=np.nan))
+    assert not plt.get_fignums()
+
+
+@pytest.mark.parametrize("name", [k for k in BY_CHART if k != "heatmap"])
+def test_infinite_values_are_refused(name):
+    with pytest.raises(june.JuneError, match="'v' holds infinite values"):
+        BY_CHART[name](GAPPY.assign(v=[1.0, np.inf, 2.0]))
+
+
+def test_columns_never_filled_in_together_are_refused():
+    d = pd.DataFrame({"x": [1.0, np.nan], "y": [np.nan, 2.0]})
+    with pytest.raises(june.JuneError, match="no row has"):
+        june.scatter(d, x="x", y="y")
+
+
+def test_a_missing_bar_keeps_its_place():
+    for stat in ("mean", "sum"):
+        f = june.bar(GAPPY, x="k", y="v", stat=stat, barlabels=True)
+        assert [t.get_text() for t in f.ax.get_xticklabels()] == ["a", "b", "c"]
+        assert sorted(t.get_text() for t in f.ax.texts) == ["3", "5"]
+
+
+def test_direct_labels_sit_at_the_last_known_value():
+    d = pd.DataFrame({"x": [1, 2, 3] * 2, "g": list("aaabbb"), "v": [1.0, 2, np.nan, 3, 4, 5]})
+    f = june.line(d, x="x", y="v", colour="g", legend="direct")
+    assert sorted(t.get_text() for t in f.ax.texts) == ["a", "b"]
+    assert f.check() == []
+
+
+@pytest.mark.parametrize("value", [0.0, 1.0, 37.2, 0.004, -12.0, 5e6])
+@pytest.mark.parametrize("breaks", [None, "quantiles", "jenks"])
+def test_one_value_everywhere_gets_round_classes(value, breaks):
+    edges = charts._class_edges(np.full(9, value), breaks, 7)
+    assert 3 <= len(edges) - 1 <= 9
+    assert edges[0] <= value <= edges[-1]
+    assert all(len(charts._edge_fmt(edges).format(e)) < 12 for e in edges)
+
+
+@pytest.mark.parametrize("value", [0.0, 3.0, 4000.0])
+def test_a_raincloud_of_one_value_shows_its_whole_shape(value):
+    f = june.raincloud(DF.assign(val=value), x="cat", y="val")
+    lo, hi = f.ax.get_ylim()
+    cloud = max(f.ax.lines, key=lambda q: len(q.get_ydata()))
+    assert lo <= min(cloud.get_ydata()) and max(cloud.get_ydata()) <= hi
+
+
+@pytest.mark.parametrize("edges, want", [
+    ([0, 0.25, 0.5, 0.75, 1], "0.00 0.25 0.50 0.75 1.00"), ([0.925, 0.95, 0.975], "0.925 0.950 0.975"), ([0, 0.5, 1], "0.0 0.5 1.0"),
+    ([0, 0.1, 0.2], "0.0 0.1 0.2"), ([0, 0.01, 0.02], "0.00 0.01 0.02"), ([0, 2.5, 5], "0.0 2.5 5.0"), ([1 / 3, 2 / 3, 1], "0.3 0.7 1.0"),
+])
+def test_class_labels_are_not_rounded(edges, want):
+    fmt = charts._edge_fmt(edges)
+    assert " ".join(fmt.format(e) for e in edges) == want
+
+
+MONTHS = ["Jan", "Mar", "May", "Jul", "Sep", "Nov"]
+TEMPS = pd.DataFrame({"month": np.repeat(MONTHS, 150),
+                      "temp": np.concatenate([np.random.default_rng(5).normal(m, 4.5, 150) for m in (-6, 2, 13, 22, 16, 5)])})
+
+
+def _ridges(f):
+    """Baseline and highest point of each ridge, in rows, from the top."""
+    return [(p.get_datalim(f.ax.transData).y1, p.get_datalim(f.ax.transData).y0) for p in f.ax.collections]
+
+
+@pytest.mark.parametrize("size", [9, 13])
+@pytest.mark.parametrize("options", [{}, dict(width="half"), dict(overlap=0.8), dict(colour="month"), dict(bandwidth=1), dict(xlim=(-10, 30))])
+def test_ridgelines_are_clean(size, options):
+    june.use(size=size)
+    f = june.ridgeline(TEMPS, x="temp", y="month", title="Temperature", unit="°C", **options)
+    assert f.check() == []
+
+
+def test_ridges_run_down_the_page_on_one_scale():
+    f = june.ridgeline(TEMPS, x="temp", y="month", overlap=2)
+    lo, hi = f.ax.get_ylim()
+    assert lo > hi and [t.get_text() for t in f.ax.get_yticklabels()] == MONTHS
+    ridges = _ridges(f)
+    assert [round(b, 6) for b, _ in ridges] == list(range(6))
+    assert max(b - top for b, top in ridges) == pytest.approx(2)
+    order = [c.get_zorder() for c in f.ax.collections]
+    assert order == sorted(order) and len(set(order)) == 6
+    assert len({tuple(c.get_facecolor()[0]) for c in f.ax.collections}) == 1
+    x0, x1 = f.ax.get_xlim()
+    assert x0 < TEMPS.temp.min() and TEMPS.temp.max() < x1
+
+
+def test_ridgeline_order_and_colours():
+    f = june.ridgeline(TEMPS, x="temp", y="month", order=MONTHS[::-1], colour="month")
+    assert [t.get_text() for t in f.ax.get_yticklabels()] == MONTHS[::-1]
+    assert mpl.colors.to_hex(f.ax.collections[1].get_facecolor()[0]) == core.colors("convocation")[1]
+
+
+def test_ridgeline_in_a_multipanel():
+    a = june.ridgeline(TEMPS, x="temp", y="month")
+    assert june.multipanel(a, june.box(TEMPS, x="month", y="temp")).check() == []
+
+
+@pytest.mark.parametrize("options, words", [
+    (dict(x="month", y="temp"), "x= takes the numbers"),
+    (dict(x="temp", y="month", overlap=0), "overlap="),
+    (dict(x="temp", y="month", overlap="high"), "overlap="),
+    (dict(x="temp", y="month", bandwidth=-1), "bandwidth="),
+    (dict(x="temp", y="month", ylim=(0, 1)), "xlim="),
+    (dict(x="temp", y="month", colour="temp"), "colour='month'"),
+])
+def test_ridgeline_refusals(options, words):
+    with pytest.raises(june.JuneError, match=words):
+        june.ridgeline(TEMPS, **options)
+
+
+def test_a_ridge_needs_values_that_differ():
+    d = pd.concat([TEMPS, pd.DataFrame({"month": ["Dec"], "temp": [1.0]})])
+    with pytest.raises(june.JuneError, match="'Dec'"):
+        june.ridgeline(d, x="temp", y="month")
+    assert june.ridgeline(d, x="temp", y="month", bandwidth=2).check() == []

@@ -14,6 +14,7 @@ export const OPTIONS = {
   histogram: ["x", "bins", ...GROUPS, "density", "gaps", "kde", "mean", "median", "bandwidth", ...COMMON],
   box: ["x", "y", "orient", "points", ...GROUPS, ...COMMON],
   raincloud: ["x", "y", "orient", "points", ...GROUPS, "bandwidth", ...COMMON],
+  ridgeline: ["x", "y", "overlap", "bandwidth", ...GROUPS, ...COMMON],
   dumbbell: ["x", "start", "end", "labels", ...COMMON],
   heatmap: ["x", "y", "value", "breaks", "classes", "center", "labels", "stat", "order", "yorder", "palette", "title", "xlabel",
     "ylabel", "unit", "legend", "legend_title", "width", "height", "format", "animate"],
@@ -53,7 +54,8 @@ export function distance(a, b) {
 /** The column an option names, checked against the data. */
 export function column(rows, name, role) {
   if (name == null) return null;
-  if (!Array.isArray(rows) || !rows.length || typeof rows[0] !== "object") {
+  if (Array.isArray(rows) && !rows.length) throw new JuneError("the data has no rows");
+  if (!Array.isArray(rows) || typeof rows[0] !== "object") {
     throw new JuneError('data must be an array of rows, for example [{colony: "Atka Bay", mass: 11.4}, ...]');
   }
   if (typeof name !== "string") throw new JuneError(`${role}: takes a column name as text, for example ${role}: "mass"`);
@@ -72,12 +74,24 @@ export function need(rows, o, role, chart) {
 }
 
 export const missing = (v) => v == null || v === "" || Number.isNaN(v);
+export const unusable = (v) => missing(v) || Math.abs(v) === Infinity;
 
-export function numeric(rows, name, role) {
+/** The rows with a value in every named column. */
+export function filled(rows, ...names) {
+  const kept = rows.filter((r) => !names.some((n) => unusable(r[n])));
+  if (kept.length) return kept;
+  const none = names.find((n) => rows.every((r) => unusable(r[n])));
+  throw new JuneError(none === undefined ? `no row has a value in all of ${names.join(", ")}` : `every value of "${none}" is missing`);
+}
+
+export function numeric(rows, name, role, finite = true) {
   const bad = rows.find((r) => !missing(r[name]) && typeof r[name] !== "number");
   if (bad) {
     throw new JuneError(`${role}: "${name}" must hold numbers, but holds ${JSON.stringify(bad[name])}. `
       + "If the rows come from d3.csv, pass d3.autoType: d3.csv(url, d3.autoType)");
+  }
+  if (finite && rows.some((r) => Math.abs(r[name]) === Infinity)) {
+    throw new JuneError(`${role}: "${name}" holds infinite values, often from a division by zero; replace them or leave those rows out`);
   }
   return name;
 }
@@ -98,7 +112,7 @@ export function levels(values, order) {
 
 const STATS = { mean: d3.mean, median: d3.median, sum: d3.sum, count: (v) => v.length };
 
-/** One entry per key: the statistic of y, and its spread. */
+/** One entry per key: the statistic of y, NaN when all of it is missing, and its spread. */
 export function summarise(rows, keys, y, stat = "mean", error = null, role = "error") {
   if (!STATS[stat]) throw new JuneError(`stat: "${stat}": use "mean", "median", "sum" or "count"`);
   const computed = ["sd", "se", "ci"].includes(error);
@@ -106,16 +120,17 @@ export function summarise(rows, keys, y, stat = "mean", error = null, role = "er
     throw new JuneError(`${role}: "${error}" is the spread of the values around their mean, which says nothing about a `
       + `${stat}; drop ${role}:, or use stat: "mean" or "median"`);
   }
-  const kept = rows.filter((r) => keys.every((k) => !missing(r[k])) && !missing(r[y]));
+  const kept = rows.filter((r) => keys.every((k) => !missing(r[k])));
+  const known = (rs) => rs.map((r) => r[y]).filter((v) => !missing(v));
   const groups = d3.groups(kept, (r) => JSON.stringify(keys.map((k) => r[k])));
-  if (computed && groups.every(([, rs]) => rs.length < 2)) {
+  if (computed && groups.every(([, rs]) => known(rs).length < 2)) {
     const hint = error in rows[0] ? ` To use the column "${error}", give it another name, such as "spread".` : "";
     throw new JuneError(`${role}: "${error}" is calculated from several rows for each ${keys.join(" and ")}, but there is only one of each. `
       + `Use a column of spreads instead, or drop ${role}:.${hint}`);
   }
   return groups.map(([, rs]) => {
-    const v = rs.map((r) => r[y]);
-    return { ...Object.fromEntries(keys.map((k) => [k, rs[0][k]])), value: STATS[stat](v), err: computed ? spread(v, error) : 0,
+    const v = known(rs);
+    return { ...Object.fromEntries(keys.map((k) => [k, rs[0][k]])), value: v.length || stat === "count" ? STATS[stat](v) : NaN, err: computed ? spread(v, error) : 0,
       rows: rs };
   });
 }

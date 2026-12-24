@@ -141,7 +141,7 @@ function share(given, o) {
     const fixed = set.filter((p) => p.key.fixed).flatMap((p) => [...p.key.cmap]);
     const free = set.filter((p) => !p.key.fixed);
     const names = [...new Set(free.flatMap((p) => [...p.key.cmap.keys()]))];
-    const palettes = free.map((p) => p.options.palette).filter((p) => p != null);
+    const palettes = free.map((p) => p.key.palette ?? p.options.palette).filter((p) => p != null);
     const pins = Object.assign({}, ...palettes.filter((p) => !Array.isArray(p) && typeof p === "object").toReversed());
     const palette = palettes.find((p) => Array.isArray(p) || typeof p === "string") ?? (Object.keys(pins).length ? pins : null);
     const cmap = names.length ? pick(names, palette) : new Map();
@@ -185,6 +185,6 @@ function share(given, o) {
     byScale.forEach((p) => redo(p, p.options, { scale: all }));
     scale = { kind: style_, scale: all };
   }
-  return { specs, key, scale, hide: specs.map((p) => (kind === null ? ["key", "scale", "circles"]
+  return { specs, key, scale, hide: specs.map((p) => (kind === null ? ["key", "scale", "circles", "all"]
     : [...(byKey.includes(p) ? ["key"] : []), ...(byScale.includes(p) ? ["scale"] : [])])) };
 }

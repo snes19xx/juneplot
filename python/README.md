@@ -15,7 +15,7 @@ june.bar(df, x="colony", y="mass",
 june.save("chicks.png")
 ```
 
-The charts are `bar`, `dot`, `line`, `scatter`, `histogram`, `box`, `raincloud`, `dumbbell` and `heatmap`, and `multipanel`
+The charts are `bar`, `dot`, `line`, `scatter`, `histogram`, `box`, `raincloud`, `ridgeline`, `dumbbell` and `heatmap`, and `multipanel`
 combines them in one figure. Maps are drawn with `map` and `overlay`, and need `pip install "juneplot[maps]"`.
 
 The fonts are not included. `juneplot fonts` prints the commands that install them. See the

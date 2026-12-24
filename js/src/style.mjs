@@ -56,8 +56,9 @@ export function colours(id, n) {
   return p.kind === "diverging" ? divRamp(p.anchors, k) : ramp(p.anchors, k);
 }
 
-/** One colour per name: a palette id, an array of colours, or an object pinning names to colours. */
-export function pick(names, palette) {
+/** One colour per name: a palette id, an array of colours, or an object pinning names to colours. The default palette
+ *  starts after its first `used` colours, and goes round when it runs out. */
+export function pick(names, palette, used = 0) {
   if (palette && typeof palette === "object" && !Array.isArray(palette)) {
     const rest = colours(style.colours.categorical).filter((c) => !Object.values(palette).includes(c));
     let i = 0;
@@ -69,7 +70,8 @@ export function pick(names, palette) {
     throw new JuneError(`${names.length} groups but the palette has ${cols.length} colours; `
       + "group fewer categories, or pass palette: with more colours");
   }
-  return new Map(names.map((n, i) => [n, cols[i]]));
+  const from = palette == null ? used : 0;
+  return new Map(names.map((n, i) => [n, cols[(from + i) % cols.length]]));
 }
 
 /** The 3 x 3 colours of two variables, rows from low to high. */

@@ -230,13 +230,15 @@ def _compose(layers, frame, title, width, height):
         _draw_base(ax, g, k)
         under.append(g.total_bounds)
     drawn, specs, bounds = [], [], []
+    seen = dict(used=0, keys={})
     for i, la in enumerate(layers):
         if i in rasters:
             box = fr.place(rasters[i].corners)
             drawn.append(_draw_raster(f, ax, rasters[i], fr, la, specs))
+            seen["used"] += 1
         else:
             box = fr.place(shapes[i])
-            drawn.append(_draw_shapes(f, ax, box, la, specs, i))
+            drawn.append(_draw_shapes(f, ax, box, la, specs, i, seen))
         bounds.append(box.total_bounds)
     edges = [fr.place(_vector(g, "outline")) for g in _listed(frame["outline"])]
     for g in edges:
@@ -245,16 +247,20 @@ def _compose(layers, frame, title, width, height):
 
     b = np.array(bounds)
     x0, y0, x1, y1 = b[:, 0].min(), b[:, 1].min(), b[:, 2].max(), b[:, 3].max()
+    one_point = x0 == x1 and y0 == y1
     for a in under:
         # a base the data spread across is shown whole; a larger one is cropped to the data
-        if x1 - x0 > (a[2] - a[0]) / 2 and y1 - y0 > (a[3] - a[1]) / 2:
+        if one_point or x1 - x0 > (a[2] - a[0]) / 2 and y1 - y0 > (a[3] - a[1]) / 2:
             x0, y0, x1, y1 = min(x0, a[0]), min(y0, a[1]), max(x1, a[2]), max(y1, a[3])
     if globe is not None:
         x0, y0, x1, y1 = globe.total_bounds
     if frame["extent"] is not None:
         x0, y0, x1, y1 = _extent(frame["extent"], shapes.get(0, None) if 0 in shapes else rasters[0].corners, fr)
-    pad = 0.015 * max(x1 - x0, y1 - y0) or 1.0
-    f.map |= dict(wide=x1 - x0, north=(north, fr.rotate) if north else None, bar=bar,
+    if x0 == x1 and y0 == y1:
+        around = 500 / fr.metre
+        x0, y0, x1, y1 = x0 - around, y0 - around, x1 + around, y1 + around
+    pad = 0.015 * max(x1 - x0, y1 - y0)
+    f.map |= dict(wide=max(x1 - x0, 2 * pad), north=(north, fr.rotate) if north else None, bar=bar,
                   place=(fr.crs.to_wkt(), fr.rotate, *(round(v / pad) for v in (x0, y0, x1, y1)), round(pad, 6)))
     ax.set_xlim(x0 - pad, x1 + pad)
     ax.set_ylim(y0 - pad, y1 + pad)
@@ -344,7 +350,7 @@ def _draw_base(ax, g, k):
 
 def _numbers(g, col, role):
     C._col(g, col, role)
-    C._numeric(g, col, role)
+    C._numeric(g, col, role, finite=role == "size")
     return g[col].to_numpy(dtype=float)
 
 
@@ -361,14 +367,16 @@ def _scale_of(f, la, values, title, specs, missing, cells=False):
     pid = C._ramp_id(la["palette"], "sequential" if center is None else "diverging")
     pale = center is None  # the lightest class would vanish on the paper
     cm, norm, edges = C._make_scale(v, style, pid, breaks, la["classes"], center, pale)
-    if C._panel and C._panel["scale"]:
+    first = f.scale is None
+    if first and C._panel and C._panel["scale"]:
         cm, norm, edges = C._panel["scale"]
     name = C._bar_title(la["legend_title"]) if la["legend_title"] is not None else title
-    f.scale = dict(column=la["colour"] or "raster", values=v, center=center, classes=la["classes"], title=name, palette=pid, pale=pale,
-                   missing=missing)
+    if first:
+        f.scale = dict(column=la["colour"] or "raster", values=v, center=center, classes=la["classes"], title=name, palette=pid, pale=pale,
+                       missing=missing)
     if style in C.CLASSED + C.DIVERGING:
         specs.append(dict(style=style, classes=(cm, norm, name, la["format"] or C._edge_fmt(edges)), values=v, center=center,
-                          missing=missing))
+                          missing=missing, own=not first))
     return cm, norm, style
 
 
@@ -380,7 +388,7 @@ def _painted(cm, norm, values):
     return out
 
 
-def _draw_shapes(f, ax, g, la, specs, i):
+def _draw_shapes(f, ax, g, la, specs, i, seen):
     kind = _kind(g)
     col, size = la["colour"], la["size"]
     circles = size is not None and kind == "Polygon"
@@ -388,9 +396,10 @@ def _draw_shapes(f, ax, g, la, specs, i):
         sz = _numbers(g, size, "size")
         if (sz[np.isfinite(sz)] < 0).any():
             raise C.JuneError(f"size='{size}' has negative values, which a size can't show")
-    alone = C._cat_colours([str(k) for k in range(i + 1)], None if col is not None else la["palette"])[str(i)]
-    style = None
+    style, taken = None, 1
     if col is None:
+        pal = la["palette"]
+        alone = C._cat_colours([str(k) for k in range(i + 1)], pal)[str(i)] if pal else C._cat_colours(["_"], None, seen["used"])["_"]
         style = C._legend_choice(la["legend"], "sizes" if size else None, ("circles", "lines") if size else ())
         fill = [alone] * len(g)
     elif isinstance(col, tuple):
@@ -403,15 +412,25 @@ def _draw_shapes(f, ax, g, la, specs, i):
     else:
         C._col(g, col, "colour")
         present = g[col].notna()
-        cmap = C._cat_colours(C._levels(g[col], la["order"]), la["palette"])
+        cmap, key, taken = _category_colours(f, g, la, seen)
         fill = [cmap[v] if ok else _mix(0.13) for v, ok in zip(g[col], present)]
         style = C._legend_choice(la["legend"], "keybox", ("inline", "keybox", "plate", "circles", "lines") if size else
                                  ("inline", "keybox", "plate"))
         symbol = "square" if kind == "Polygon" and not circles else "line" if kind == "LineString" else "dot"
-        f.key = dict(column=col, cmap=cmap, symbol=symbol)
+        own = f.key is not None
+        if not own:
+            f.key = dict(column=col, cmap=key["cmap"], symbol=symbol, palette=la["palette"])
         if style in ("inline", "keybox", "plate"):
-            shown = {**cmap, **({} if present.all() else {NO_DATA: _mix(0.13)})}
-            specs.append(C._keyed(style, "keybox", shown, symbol, la["legend_title"], col))
+            key["gaps"] = key.get("gaps") or not present.all()
+            grey = {NO_DATA: _mix(0.13)} if key["gaps"] else {}
+            spec = key.get("spec")
+            if spec and spec["style"] == style and la["legend_title"] is None:
+                spec["cmap"] = {**key["cmap"], **grey}
+            else:
+                key["spec"] = C._keyed(style, "keybox", {**cmap, **grey}, symbol, la["legend_title"], col)
+                specs.append({**key["spec"], "own": own})
+                key["spec"] = specs[-1]
+    seen["used"] += taken
 
     paper = mpl.rcParams["axes.facecolor"]
     z = 2 + 0.5 * i
@@ -447,6 +466,22 @@ def _draw_shapes(f, ax, g, la, specs, i):
                    edgecolor=paper, lw=0.35, zorder=z + 0.2, alpha=0.88 if size is not None else 1)
         radii = np.sqrt(areas) / 2
     return dict(shapes=g, kind="Point" if circles else kind, where=where, fill=fill, radii=radii)
+
+
+def _category_colours(f, g, la, seen):
+    """Colours for a category column: those of an earlier map for the same column, then the palette's next ones.
+    Returns this map's {category: colour}, the column's shared key, and how many palette colours were taken."""
+    col, pal = la["colour"], la["palette"]
+    levels = C._levels(g[col], la["order"])
+    if f.key is None and C._panel and C._panel["palette"]:
+        pal = C._panel["palette"]
+    old = seen["keys"].get(col) if pal is None else None
+    fresh = [v for v in levels if not old or v not in old["cmap"]]
+    new = C._cat_colours(fresh, pal, seen["used"])
+    key = old or dict(cmap={})
+    key["cmap"].update(new)
+    seen["keys"].setdefault(col, key)
+    return {v: key["cmap"][v] for v in levels}, key, len(new) if la["palette"] is None else 1
 
 
 def _by_number(g, col):
@@ -756,17 +791,19 @@ def _under_map(f):
             max(b.y1 for b in drawn) / fig.bbox.height)
 
 
-def _shift(axes, by):
+def _shift(axes, by, up=0.0):
     for a in axes:
         q = a.get_position()
-        a.set_position([q.x0 + by, q.y0, q.width, q.height])
+        a.set_position([q.x0 + by, q.y0 + up, q.width, q.height])
 
 
-def centre_legend(f, cax):
-    """Centre a legend under the map. A No data key hangs to its right, and pushes it left only when it has to."""
-    under, _, x1, _ = _under_map(f)
-    p, q = f.ax.get_position(), cax.get_position()
-    _shift(under, min((p.x0 + p.x1 - q.x0 - q.x1) / 2, p.x1 - x1))
+def centre_legend(f, row):
+    """Centre a legend under the map. row is its axes, then a No data key, which hangs to its right and pushes it
+    left only when it has to."""
+    f.fig.canvas.draw()
+    x1 = max(a.get_tightbbox().x1 for a in row) / f.fig.bbox.width
+    p, q = f.ax.get_position(), row[0].get_position()
+    _shift(row, min((p.x0 + p.x1 - q.x0 - q.x1) / 2, p.x1 - x1))
 
 
 def _under_the_left(f, left, w, h):

@@ -157,7 +157,7 @@ export function binCounts(v, edges) {
 }
 
 export function kde(v, grid, bandwidth) {
-  if (v.length < 2) throw new JuneError("kde: true needs at least two values");
+  if (v.length < 2 && !bandwidth) throw new JuneError("kde: true needs at least two values");
   const bw = bandwidth ?? 1.06 * d3.deviation(v) * v.length ** -0.2;
   if (!(bw > 0)) throw new JuneError("bandwidth: must be a positive number in the units of x");
   const k = 1 / (v.length * bw * Math.sqrt(2 * Math.PI));
@@ -166,8 +166,17 @@ export function kde(v, grid, bandwidth) {
 
 // classes for number colours
 
-export function classBreaks(v, classes, center = null) {
+function oneValue(v) {
   const [lo, hi] = d3.extent(v);
+  return hi - lo <= 1e-12 * Math.max(Math.abs(lo), Math.abs(hi));
+}
+
+export function classBreaks(v, classes, center = null) {
+  let [lo, hi] = d3.extent(v);
+  if (center === null && oneValue(v)) {
+    const around = Math.abs(lo) / 10 || 1;
+    [lo, hi] = [lo - around, lo + around];
+  }
   if (center !== null) {
     const m = d3.max(v, (x) => Math.abs(x - center)) || 1;
     const t = ticks(0, m, Math.max(2, Math.floor(classes / 2)));
@@ -228,7 +237,8 @@ export function tidyEdges(edges) {
 /** Class edges for number colours: breaks as a list or a method, or round ones. */
 export function classEdges(v, breaks, classes, center = null, kind = null) {
   if (typeof breaks === "string") {
-    const how = breaks.trim().toLowerCase().replace(/s$/, "");
+    let how = breaks.trim().toLowerCase().replace(/s$/, "");
+    if (["quantile", "jenk"].includes(how) && oneValue(v)) how = "round";
     if (how === "quantile") return tidyEdges(d3.range(classes + 1).map((i) => d3.quantile(v, i / classes)));
     if (how === "jenk") return tidyEdges(jenks(v, classes));
     if (how !== "round") throw new JuneError(`breaks: "${breaks}": use "quantiles", "jenks", "round" or a list of class edges`);
@@ -246,7 +256,9 @@ export function sigmaBreaks(v, center) {
 
 export function edgeFormat(edges) {
   const step = d3.min(d3.pairs(edges), ([a, b]) => Math.abs(b - a));
-  const d = step >= 1 ? (edges.every(Number.isInteger) ? 0 : 1) : Math.max(1, Math.ceil(-Math.log10(step)));
+  let d = step >= 1 ? (edges.every(Number.isInteger) ? 0 : 1) : Math.max(1, Math.ceil(-Math.log10(step) - 1e-9));
+  const exact = (k) => edges.every((e) => Math.abs(e * tenTo(k) - Math.round(e * tenTo(k))) < 1e-6);
+  if (d && !exact(d) && exact(d + 1)) d++;  // 0.025, 0.05, 0.075
   return textFormat(`,.${d}f`);
 }
 

@@ -2,6 +2,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
@@ -360,3 +361,98 @@ def test_a_key_moves_into_the_corner_that_needs_least_room(cells):
     f = june.map(notched, colour=["n", "m"], size="n", title="Two keys and a bar")
     _clean(f)
     assert _bar_is_true(f)
+
+
+def _legends(f):
+    """The text of every key box, plate and inline row of the map."""
+    return [[t.get_text() for t in (leg.get_title(), *leg.get_texts()) if t.get_text()] for leg in (*core._legends(f.ax), *f.fig.legends)]
+
+
+def _fills(f, k):
+    return {mpl.colors.to_hex(c) for c in f.ax.collections[k].get_facecolor()}
+
+
+@pytest.mark.parametrize("a", ["keybox", "plate", "inline"])
+@pytest.mark.parametrize("b", ["keybox", "plate", "inline"])
+def test_overlay_keeps_the_keys_of_both_maps(cells, stops, a, b):
+    f = june.overlay(june.map(cells, colour="kind", legend=a, legend_title="Land"), june.map(stops, colour="line", legend=b, legend_title="Stop"),
+                     title="Both")
+    assert sorted(_legends(f)) == [["Land", "a", "b", "c"], ["Stop", "x", "y"]]
+    _clean(f)
+
+
+def test_overlay_draws_three_keys(cells, stops, roads):
+    f = june.overlay(june.map(cells, colour="kind"), june.map(roads.assign(road=["r", "s", "t"]), colour="road"), june.map(stops, colour="line"))
+    assert len(_legends(f)) == 3
+    _clean(f)
+
+
+def test_overlay_colours_go_on_where_the_first_map_stopped(cells, stops):
+    pal = core.colors("convocation")
+    f = june.overlay(june.map(cells, colour="kind"), june.map(stops, colour="line"))
+    assert _fills(f, 0) == set(pal[:3]) and _fills(f, 1) == set(pal[3:5])
+    f = june.overlay(june.map(cells, colour="kind"), june.map(stops, size="riders"))
+    assert _fills(f, 1) == {pal[3]}
+    f = june.overlay(june.map(cells, colour="n"), june.map(stops, colour="line"))
+    assert _fills(f, 1) == set(pal[1:3])
+    f = june.overlay(june.map(cells, colour="kind"), june.map(stops, colour="line", palette=["#111111", "#eeeeee"]))
+    assert _fills(f, 1) == {"#111111", "#eeeeee"}
+
+
+def test_overlay_colours_start_again_when_the_palette_runs_out(cells, stops):
+    many = stops.assign(line=[f"L{i % 6}" for i in range(len(stops))])
+    f = june.overlay(june.map(cells, colour="kind"), june.map(many, colour="line"))
+    assert len(_fills(f, 1)) == 6
+
+
+def test_overlay_of_one_column_shares_its_colours_and_key(cells, stops):
+    f = june.overlay(june.map(cells, colour="kind"), june.map(stops.assign(kind=["c", "d"] * 12), colour="kind"))
+    pal = core.colors("convocation")
+    assert _fills(f, 1) == {pal[2], pal[3]}
+    assert _legends(f) == [["kind", "a", "b", "c", "d"]]
+
+
+@pytest.mark.parametrize("a", ["classbar", "ladder", "histogram", "ledger"])
+@pytest.mark.parametrize("b", ["classbar", "ruler", "ledger"])
+def test_overlay_keeps_the_scales_of_both_maps(cells, stops, a, b):
+    f = june.overlay(june.map(cells, colour="n", legend=a, legend_title="Cells"), june.map(stops, colour="riders", legend=b, legend_title="Riders"))
+    said = {t.get_text() for ax in f.fig.axes for t in ax.findobj(mpl.text.Text)}
+    assert {"Cells", "Riders"} <= said
+    _clean(f)
+
+
+def test_two_scales_with_missing_values(cells, stops):
+    cells.loc[0, "n"] = stops.loc[3, "riders"] = np.nan
+    f = june.overlay(june.map(cells, colour="n"), june.map(stops, colour="riders"))
+    assert sum(t.get_text() == "No data" for ax in f.fig.axes for t in ax.texts) == 2
+    _clean(f)
+
+
+def test_an_overlay_goes_in_a_multipanel(cells, stops):
+    both = june.overlay(june.map(cells, colour="kind"), june.map(stops, colour="line"))
+    m = june.multipanel(both, june.map(cells, colour="kind"))
+    assert m.check() == []
+    assert _fills(m.panels[0], 0) == _fills(m.panels[1], 0)
+    assert _legends(m.panels[0]) == [["line", "x", "y"]] and _legends(m.panels[1]) == []
+    assert _legends(june.multipanel(both, legend=None).panels[0]) == []
+
+
+@pytest.mark.parametrize("base", [False, True])
+def test_a_map_of_one_point(cells, stops, base):
+    f = june.map(stops.iloc[:1], base=cells if base else None)
+    (x0, x1), (y0, y1) = f.ax.get_xlim(), f.ax.get_ylim()
+    assert (x1 - x0 > 6 * CELL) if base else (900 < min(x1 - x0, y1 - y0) < 2000)
+    _clean(f)
+
+
+def test_points_in_a_straight_line_get_a_scale_bar(stops):
+    _clean(june.map(stops[stops.geometry.x == stops.geometry.x.min()]))
+
+
+def test_one_value_everywhere_on_a_map(cells):
+    _clean(june.map(cells.assign(n=1.0), colour="n"))
+
+
+def test_an_infinite_size_is_refused(stops):
+    with pytest.raises(june.JuneError, match="infinite"):
+        june.map(stops.assign(riders=np.inf), size="riders")

@@ -99,6 +99,24 @@ export function makeScale({ values, column, center = null, classes, breaks, pale
 
 const classOf = (edges, v) => Math.max(0, Math.min(edges.length - 2, d3.bisectRight(edges, v) - 1));
 
+/** Several legends as one: under each other on a common middle, or side by side. */
+export function together(all, gap, across = false) {
+  if (all.length < 2) return all[0] ?? null;
+  const middle = (l) => l.mid ?? l.w / 2;
+  const [w, h] = ["w", "h"].map((k) => (all.map((l) => l[k])));
+  const mid = d3.max(all, middle);
+  const size = across ? { w: d3.sum(w) + gap * (all.length - 1), h: d3.max(h), side: true }
+    : { w: mid + d3.max(all, (l) => l.w - middle(l)), h: d3.sum(h) + gap * (all.length - 1), mid };
+  return { ...size, paint(sheet, x, y) {
+    let at = 0;
+    for (const l of all) {
+      if (across) l.paint(sheet, x + at, y + (size.h - l.h) / 2);
+      else l.paint(sheet, x + mid - middle(l), y + at);
+      at += (across ? l.w : l.h) + gap;
+    }
+  } };
+}
+
 const small = () => style.size - 1;
 const muted = (more) => ({ size: small(), fill: style.muted, kind: "key", ...more });
 

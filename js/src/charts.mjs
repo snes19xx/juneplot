@@ -8,7 +8,8 @@ import {
   textFormat,
 } from "./numbers.mjs";
 import {
-  CLASSED, DIVERGING, FRAMED, column, fixedTitle, groupOf, isAcross, legendOf, levels, limits, missing, need, numeric, summarise, titleOf,
+  CLASSED, DIVERGING, FRAMED, column, filled, fixedTitle, groupOf, isAcross, legendOf, levels, limits, missing, need, numeric, summarise, titleOf,
+  unusable,
 } from "./read.mjs";
 import { colours, pick, rampId, style, textOn, textWidth, write } from "./style.mjs";
 
@@ -54,6 +55,7 @@ function categorical(mark, data, o) {
   const y = need(data, o, "y", mark);
   if (o.stat !== "count") numeric(data, y, "y");
   let grp = column(data, groupOf(o), "colour");
+  filled(data, x, y, ...(grp ? [grp] : []));
   const perBar = grp === x;
   if (perBar) {
     if (o.stack) throw new JuneError(`stack: true needs colour: to name a second column; colour: "${x}" colours each bar`);
@@ -82,7 +84,7 @@ function categorical(mark, data, o) {
   const n = cats.length;
   const beside = grp && !o.stack;
   const slot = beside ? 0.8 / names.length : 0.62;
-  const bars = d3.sort(s.map((r) => {
+  const bars = d3.sort(s.filter((r) => !missing(r.value)).map((r) => {
     const [i, j] = [cats.indexOf(r[x]), grp ? names.indexOf(r[grp]) : 0];
     return { i, j, v: r.value, err: r.err || 0, colour: cmap.get(grp ? r[grp] : perBar ? r[x] : "_"), from: 0,
       at: beside ? i - 0.4 + slot * (j + 0.5) : i, wide: beside ? slot * 0.92 : slot };
@@ -204,6 +206,7 @@ export function line(data, o) {
   } else if (o.band && !["sd", "se", "ci"].includes(o.band)) {
     throw new JuneError(`band: "${o.band}": use "sd", "se", "ci", or a pair of columns [low, high]`);
   }
+  filled(data, x, y, ...(grp ? [grp] : []));
   const s = summarise(data, grp ? [grp, x] : [x], y, o.stat, pair ? null : o.band, "band");
   const names = grp ? levels(s.map((r) => r[grp]), o.order) : ["_"];
   const cmap = pick(names, o.palette);
@@ -212,10 +215,17 @@ export function line(data, o) {
   const isDate = xs.every((v) => v instanceof Date);
   const cats = isNumber || isDate ? null : levels(xs);
   const at = (r) => (cats ? cats.indexOf(r[x]) : +r[x]);
+  const known = (r) => !missing(r.value);
+  /** A line's points in runs without gaps. */
+  const runs = (l) => l.pts.reduce((out, r) => {
+    if (!known(r)) out.push([]);
+    else out.at(-1).push(r);
+    return out;
+  }, [[]]).filter((run) => run.length);
   const low = (r) => (pair ? r.rows[0][o.band[0]] : r.value - (r.err || 0));
   const high = (r) => (pair ? r.rows[0][o.band[1]] : r.value + (r.err || 0));
   const lines = names.map((name) => ({ name, colour: cmap.get(name),
-    pts: d3.sort(grp ? s.filter((r) => r[grp] === name) : s, at) })).filter((l) => l.pts.length);
+    pts: d3.sort(grp ? s.filter((r) => r[grp] === name) : s, at) })).filter((l) => l.pts.some(known));
   const years = isNumber && isYears(xs);
   const ends = isNumber ? gridEnds(d3.min(xs), d3.max(xs), years) : null;
   const [first, last] = d3.extent(s, at);
@@ -228,20 +238,21 @@ export function line(data, o) {
     xlabel: [titleOf(o.xlabel, x), o.xunit], ylabel: [titleOf(o.ylabel, y), o.unit ?? o.yunit],
     key: grp && { column: grp, cmap, symbol: "linedot" },
     legend: legendOf(o, grp ? "inline" : null, grp ? ["inline", "direct", ...FRAMED] : []),
-    ends: grp && lines.map((l) => ({ name: String(l.name), colour: l.colour, y: l.pts.at(-1).value, x: at(l.pts.at(-1)) })),
+    ends: grp && lines.map((l) => ({ name: String(l.name), colour: l.colour, y: l.pts.findLast(known).value, x: at(l.pts.findLast(known)) })),
     occupied: (sx, sy) => ({ lines: lines.flatMap((l) => [(r) => r.value, ...(o.band ? [low, high] : [])]
-      .map((v) => l.pts.map((r) => [sx(at(r)), sy(v(r))]))) }),
+      .flatMap((v) => runs(l).map((run) => run.map((r) => [sx(at(r)), sy(v(r))])))) }),
     marks(g, sx, sy, move) {
       if (o.band) {
         for (const l of lines) {
           move.fade(g.append("path").attr("fill", l.colour).attr("opacity", 0.18)
-            .attr("d", d3.area((r) => sx(at(r)), (r) => sy(low(r)), (r) => sy(high(r)))(l.pts)), 0.9);
+            .attr("d", d3.area((r) => sx(at(r)), (r) => sy(low(r)), (r) => sy(high(r))).defined(known)(l.pts)), 0.9);
         }
       }
       for (const [i, l] of lines.entries()) {
-        const pts = l.pts.map((r) => [sx(at(r)), sy(r.value)]);
+        const place = (r) => [sx(at(r)), sy(r.value)];
+        const pts = l.pts.filter(known).map(place);
         const delay = lineDelay(i);
-        move.draw(stroke(g, d3.line()(pts), l.colour, 1.6).attr("stroke-linejoin", "round"), delay);
+        move.draw(stroke(g, runs(l).map((run) => d3.line()(run.map(place))).join(""), l.colour, 1.6).attr("stroke-linejoin", "round"), delay);
         if (move !== still) move.ride(g.append("circle").attr("r", 2.3).attr("fill", l.colour), pts, delay);
         if (o.points) pts.forEach(([px, py], k) => move.pop(dot(g, px, py, 1.75, l.colour), px, py, delay + (0.9 * k) / pts.length));
       }
@@ -263,7 +274,7 @@ export function scatter(data, o, shared = {}) {
   if (corr && corr !== "spearman") {
     throw new JuneError(`corr: "${corr}": use "spearman". For Pearson's r, fit: "linear" shows R², which is r squared`);
   }
-  const d = data.filter((r) => !missing(r[x]) && !missing(r[y]) && (!grp || !missing(r[grp])));
+  const d = filled(data, x, y, ...(grp ? [grp] : []));
   const [xs, ys] = [d.map((r) => r[x]), d.map((r) => r[y])];
   const byNumber = grp !== null && d.every((r) => typeof r[grp] === "number") && new Set(d.map((r) => r[grp])).size > 9;
 
@@ -338,7 +349,7 @@ export function scatter(data, o, shared = {}) {
 export function histogram(data, o) {
   const x = numeric(data, need(data, o, "x", "histogram"), "x");
   const grp = column(data, groupOf(o), "colour");
-  const rows = data.filter((r) => !missing(r[x]));
+  const rows = filled(data, x);
   const all = rows.map((r) => r[x]);
   const edges = binEdges(all, o.bins);
   const names = grp ? levels(rows.map((r) => r[grp]), o.order) : ["_"];
@@ -400,7 +411,7 @@ function spreads(chart, data, o) {
   if (grp !== null && grp !== x) {
     throw new JuneError(`a ${chart} chart colours each category by itself: use colour: "${x}", or leave colour out`);
   }
-  const d = data.filter((r) => !missing(r[x]) && !missing(r[y]));
+  const d = filled(data, x, y);
   const cats = levels(d.map((r) => r[x]), o.order);
   const across = isAcross(o.orient);
   const groups = cats.map((c) => {
@@ -458,6 +469,7 @@ export function box(data, o) {
 
 export function raincloud(data, o) {
   const { x, y, cats, across, groups, all, lim } = spreads("raincloud", data, o);
+  const varies = d3.max(all) > d3.min(all);
   const span = d3.max(all) - d3.min(all) || 1;
   const bw = o.bandwidth ?? span / 22;
   if (!(bw > 0)) throw new JuneError("bandwidth: must be a positive number in the units of y");
@@ -475,8 +487,8 @@ export function raincloud(data, o) {
   const base = (i) => i - half - gap;
   const fall = random(0.1, 0, rain);
   const place = groups.map((b, i) => b.v.map(() => i + half + gap + fall()));
-  const pad = 0.03 * span;
-  const low = d3.min(all) >= 0 && d3.min(all) - pad < 0 ? 0 : d3.min(all) - pad;
+  const pad = varies ? 0.03 * span : bw;
+  const low = varies && d3.min(all) >= 0 && d3.min(all) - pad < 0 ? 0 : d3.min(all) - pad;
   const value = { lim: lim ?? niceLimits(low, d3.max(all) + pad), valued: true };
   const [left, right] = [half + gap + cloud + 0.02, half + gap + rain + 0.06];
   const names = { names: cats.map(String), lim: across ? [n - 1 + right, -left] : [-left, n - 1 + right] };
@@ -513,13 +525,71 @@ export function raincloud(data, o) {
   };
 }
 
+// ridgeline
+
+export function ridgeline(data, o) {
+  const [x, y] = [need(data, o, "x", "ridgeline"), need(data, o, "y", "ridgeline")];
+  const holds = (name) => data.every((r) => missing(r[name]) || typeof r[name] === "number");
+  if (!holds(x) && holds(y)) {
+    throw new JuneError(`x: takes the numbers and y: the categories in a ridgeline chart: use x: "${y}", y: "${x}"`);
+  }
+  numeric(data, x, "x");
+  const grp = groupOf(o);
+  if (grp !== null && grp !== y) {
+    throw new JuneError(`a ridgeline chart colours each ridge by its category: use colour: "${y}", or leave colour out`);
+  }
+  const { overlap = 1.8 } = o;
+  if (typeof overlap !== "number" || !(overlap > 0)) {
+    throw new JuneError(`overlap: ${overlap}: give a number above 0, the rows the tallest ridge reaches, for example overlap: 1.8`);
+  }
+  const given = limits(o, true, "ridgeline");
+  const d = filled(data, x, y);
+  const cats = levels(d.map((r) => r[y]), o.order);
+  const groups = cats.map((c) => d.filter((r) => r[y] === c).map((r) => r[x]));
+  const flat = cats.find((_, i) => d3.min(groups[i]) === d3.max(groups[i]));
+  if (flat !== undefined && o.bandwidth == null) {
+    throw new JuneError(`a ridge needs at least two different values, but "${flat}" has only one; leave it out, or set bandwidth:`);
+  }
+  const n = cats.length;
+  const cmap = grp ? pick(cats, o.palette) : new Map(cats.map((c) => [c, pick(["_"], o.palette).get("_")]));
+
+  const all = d.map((r) => r[x]);
+  const years = isYears(all);
+  const ends = gridEnds(d3.min(all), d3.max(all), years);
+  const lim = given ?? ends.lim;
+  const [from, to] = d3.extent(lim);
+  const t = d3.range(512).map((i) => from + ((to - from) * i) / 511);
+  const dens = groups.map((v) => kde(v, t, o.bandwidth));
+  const top = d3.max(dens, (k) => d3.max(k)) || 1;
+  // [x, y] along each ridge, without its flat tails
+  const edges = dens.map((k, i) => t.map((q, j) => [q, i - (overlap * k[j]) / top, k[j] > 0.003 * top]));
+  const high = d3.min(edges, (e) => d3.min(e, (p) => p[1]));
+  return {
+    x: { lim, step: ends.step, plain: years, valued: true },
+    y: { names: cats.map(String), lim: [n - 0.8, high - 0.1], minor: d3.range(0.5, n - 1) },
+    ...sided(o, true, y, x),
+    key: grp ? { column: y, cmap, symbol: "square" } : null, legend: legendOf(o, null, grp ? KEYS : []), alone: true,
+    tall: 72 * Math.max(2.4, 0.42 * (n - 1 + overlap) + 1.1),
+    occupied: (sx, sy) => ({ boxes: edges.flatMap((e, i) => d3.pairs(e.filter((p) => p[2]))
+      .map(([a, b]) => [sx(a[0]), sy(Math.min(a[1], b[1])), sx(b[0]), sy(i)])) }),
+    marks(g, sx, sy, move) {
+      edges.forEach((e, i) => {
+        const shown = (p) => p[2];
+        const rise = (el) => move.grow(el, "Y", 0, sy(i), 0.2 + 0.08 * i);
+        rise(g.append("path").attr("fill", cmap.get(cats[i])).attr("d", d3.area((p) => sx(p[0]), sy(i), (p) => sy(p[1])).defined(shown)(e)));
+        rise(stroke(g, d3.line((p) => sx(p[0]), (p) => sy(p[1])).defined(shown)(e), style.paper, 1.2));
+      });
+    },
+  };
+}
+
 // dumbbell and heatmap
 
 export function dumbbell(data, o) {
   const x = need(data, o, "x", "dumbbell");
   const start = numeric(data, need(data, o, "start", "dumbbell"), "start");
   const end = numeric(data, need(data, o, "end", "dumbbell"), "end");
-  const d = data.filter((r) => ![x, start, end].some((k) => missing(r[k])));
+  const d = filled(data, x, start, end);
   if (new Set(d.map((r) => r[x])).size < d.length) {
     throw new JuneError(`each category in "${x}" needs one row for a dumbbell; some appear more than once`);
   }
@@ -551,13 +621,14 @@ export function dumbbell(data, o) {
 export function heatmap(data, o, shared = {}) {
   const x = need(data, o, "x", "heatmap");
   const y = need(data, o, "y", "heatmap");
-  const value = numeric(data, need(data, o, "value", "heatmap"), "value");
+  const value = numeric(data, need(data, o, "value", "heatmap"), "value", false);
+  filled(data, x, y, value);
   const { classes = 7, center = null } = o;
   if (!o.breaks && !(classes >= 5 && classes <= 9)) throw new JuneError("classes: should be between 5 and 9");
   const s = summarise(data, [y, x], value, o.stat);
   const across = levels(s.map((r) => r[x]), o.order);
   const down = levels(s.map((r) => r[y]), o.yorder);
-  const cells = s.map((r) => ({ i: across.indexOf(r[x]), j: down.indexOf(r[y]), v: r.value }));
+  const cells = s.map((r) => ({ i: across.indexOf(r[x]), j: down.indexOf(r[y]), v: r.value })).filter((c) => !unusable(c.v));
   const kind = legendOf(o, "classbar", center === null ? CLASSED : [...CLASSED, ...DIVERGING]);
   const scale = shared.scale ?? makeScale({ values: cells.map((c) => c.v), column: value, center, classes, breaks: o.breaks,
     palette: rampId(o.palette, center === null ? "sequential" : "diverging"), title: fixedTitle(o.legend_title) ?? [value, o.unit] }, kind);

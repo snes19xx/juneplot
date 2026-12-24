@@ -20,7 +20,7 @@ document.body.append(june.bar(rows, {x: "colony", y: "mass", error: "sd", title:
 
 For pages without modules, `dist/june.js` includes d3 and defines a global `june`. Charts are returned as SVG nodes.
 
-- **Charts:** `bar`, `dot`, `line`, `scatter`, `histogram`, `box`, `raincloud`, `dumbbell`, `heatmap`, `map`, `overlay` and `multipanel`, with the
+- **Charts:** `bar`, `dot`, `line`, `scatter`, `histogram`, `box`, `raincloud`, `ridgeline`, `dumbbell`, `heatmap`, `map`, `overlay` and `multipanel`, with the
   options, legends, fits and palettes of the Python package. `june.list("charts")` and `june.list("legends")` name them.
 - **`animate: true`** animates a chart when it is scrolled into view, and `june.replay(chart)` plays it again. Not available in
   Python. Turned off when the browser is set to reduce motion.

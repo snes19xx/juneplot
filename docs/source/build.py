@@ -217,7 +217,7 @@ D3_ERRORS = [(code, code) for code in [
 ]]
 
 TILES = {"bar": "bar_grouped", "dot": "dot", "line": "line", "scatter": "scatter_fit", "histogram": "histogram_kde", "box": "box",
-         "raincloud": "raincloud", "dumbbell": "dumbbell", "heatmap": "heatmap", "multipanel": "multi_rows", "map": "map_rotated"}
+         "raincloud": "raincloud", "ridgeline": "ridgeline", "dumbbell": "dumbbell", "heatmap": "heatmap", "multipanel": "multi_rows", "map": "map_rotated"}
 
 
 def catalogue(what):
@@ -466,6 +466,12 @@ def sec_charts():
             category, orient, ("points", "If `False`, leaves out the individual values. Default `True`."),
             ("bandwidth", "Bandwidth of the density curves, in the units of y. The default is 1/22 of the data range.")], [
             ("raincloud", "Vertical raincloud plot."), ("raincloud_h", "Horizontal raincloud plot.")]),
+        chart("ridgeline", "Draws a density curve for each category, one above the other, all on the same height scale. It suits an ordered series, such "
+                           "as months.", [
+            ("x", "Numeric column."), ("y", "Category column. The first category is at the top."),
+            ("overlap", "Height of the tallest curve, in rows. Default 1.8. With 1 or less, the curves do not overlap."),
+            ("bandwidth", "Bandwidth of the density curves, in the units of x. The default is set for each category by Scott's rule."),
+            ("colour", "The `y` column, to give each curve its own colour.")], [("ridgeline", "Night temperatures in six months.")]),
         chart("dumbbell", "Draws two values for each category, joined by a line. Categories are sorted by the `end` value unless `order` is given.", [
             ("x", "Category column."), ("start, end", "Columns with the two values."),
             ("labels", "Names for the two values in the legend. The default is the column names."),

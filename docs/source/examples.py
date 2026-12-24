@@ -87,6 +87,9 @@ def make_data(seed=2026):
         temp = rng.uniform(4, 30, 200)
         rows += [(plant, t, int(rng.uniform() < 1 / (1 + np.exp(-slope * (t - mid))))) for t in temp]
     d["seeds"] = pd.DataFrame(rows, columns=["plant", "soil_temp", "germinated"]).round(1)
+    nights = {"Jan": -7, "Mar": 0, "May": 9, "Jul": 15, "Sep": 11, "Nov": 1}
+    d["nights"] = pd.DataFrame([(m, rng.normal(t, 3.6) + rng.choice([0, 4], p=[0.7, 0.3])) for m, t in nights.items() for _ in range(120)],
+                               columns=["month", "temp"]).round(1)
     return d
 
 
@@ -309,6 +312,13 @@ june.raincloud(chicks, x="colony", y="mass",
                title="Emperor penguin chick mass by colony",
                xlabel="Chick mass",
                unit="kg",
+               ylabel=None)
+''',
+    "ridgeline": '''
+june.ridgeline(nights, x="temp", y="month",
+               title="Night temperature at a mountain lake",
+               xlabel="Temperature",
+               unit="°C",
                ylabel=None)
 ''',
     "dumbbell": '''

@@ -23,6 +23,7 @@
  "box": "june.box(chicks, {x: \"colony\", y: \"mass\",\n  colour: \"colony\",\n  title: \"Emperor penguin chick mass by colony\",\n  ylabel: \"Chick mass\",\n  unit: \"kg\",\n  xlabel: null,\n});",
  "raincloud": "june.raincloud(lizards, {x: \"species\", y: \"temp\",\n  title: \"Body temperature of three lizards\",\n  ylabel: \"Body temperature\",\n  unit: \"°C\",\n  xlabel: null,\n});",
  "raincloud_h": "june.raincloud(chicks, {x: \"colony\", y: \"mass\",\n  orient: \"h\",\n  title: \"Emperor penguin chick mass by colony\",\n  xlabel: \"Chick mass\",\n  unit: \"kg\",\n  ylabel: null,\n});",
+ "ridgeline": "june.ridgeline(nights, {x: \"temp\", y: \"month\",\n  title: \"Night temperature at a mountain lake\",\n  xlabel: \"Temperature\",\n  unit: \"°C\",\n  ylabel: null,\n});",
  "dumbbell": "june.dumbbell(arrivals, {x: \"species\", start: \"day_1980\", end: \"day_2020\",\n  labels: [\"1980\", \"2020\"],\n  title: \"Spring arrival of migratory birds, 1980 and 2020\",\n  xlabel: \"Arrival\",\n  unit: \"day of year\",\n  ylabel: null,\n});",
  "heatmap": "june.heatmap(coffee, {x: \"hour\", y: \"day\",\n  value: \"orders\",\n  order: d3.range(6, 21),\n  title: \"Coffee orders by weekday and hour\",\n  xlabel: \"Hour of day\",\n  ylabel: null,\n});",
  "heatmap_div": "june.heatmap(snowpack, {x: \"year\", y: \"range\",\n  value: \"change\",\n  center: 0,\n  labels: true,\n  title: \"Snowpack against the long-run average\",\n  unit: \"per cent\",\n  xlabel: null,\n  ylabel: null,\n});",
