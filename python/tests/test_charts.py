@@ -445,6 +445,7 @@ def test_long_names_break_into_lines_and_bars_stay_vertical(tmp_path):
     assert f.ax.get_ylabel() == "Share" and len(f.ax.get_xticklabels()) == 5  # categories on x
     breaks = [t.get_text().count("\n") for t in f.ax.get_xticklabels()]
     assert 1 <= max(breaks) <= 2  # a name that fits stays on one line
+    assert {t.get_rotation() for t in f.ax.get_xticklabels()} == {0}
     f.save(tmp_path / "long.png")
 
 

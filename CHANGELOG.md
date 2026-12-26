@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Python: long category names wrap with matplotlib 3.11 when the house fonts are not installed. They were turned 45 degrees.
+
 ## 0.2.2 (2026-12-26)
 
 - Add `hexmap`, in Python and d3: one hexagon of the same size per area, with borders between regions, gaps, labels, or your own layout.

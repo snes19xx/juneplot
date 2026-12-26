@@ -1598,9 +1598,13 @@ def _fit_x_labels(f):
         names = [t.get_text() for t in ax.get_xticklabels()]
         lo, hi = ax.get_xlim()
         step = np.diff(np.sort(ticks)).min() * ax.bbox.width / abs(hi - lo)
-        lines = [_wrapped(n, (step - 1.2 * gap) / fig.dpi, mpl.rcParams["xtick.labelsize"]) for n in names]
-        ax.set_xticks(ticks, lines)
-        if crowded() or max(n.count("\n") for n in lines) > 2:
+        for share in (1, 0.95, 0.9):  # text can be drawn a little wider than it is measured
+            lines = [_wrapped(n, share * (step - 1.2 * gap) / fig.dpi, mpl.rcParams["xtick.labelsize"]) for n in names]
+            ax.set_xticks(ticks, lines)
+            fits = not crowded() and max(n.count("\n") for n in lines) <= 2
+            if fits:
+                break
+        if not fits:
             ax.set_xticks(ticks, names)
             plt.setp(ax.get_xticklabels(), rotation=45, ha="right", rotation_mode="anchor")
             if step * math.sqrt(0.5) >= mpl.rcParams["xtick.labelsize"] * fig.dpi / 72:
