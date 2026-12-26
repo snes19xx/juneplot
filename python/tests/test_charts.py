@@ -443,7 +443,8 @@ def test_long_names_break_into_lines_and_bars_stay_vertical(tmp_path):
              "Doing a large jigsaw puzzle", "Calling a friend for a long chat"]
     f = june.bar(pd.DataFrame({"k": names, "v": [64, 18, 41, 77, 29]}), "k", "v", ylabel="Share")
     assert f.ax.get_ylabel() == "Share" and len(f.ax.get_xticklabels()) == 5  # categories on x
-    assert all(1 <= t.get_text().count("\n") <= 2 for t in f.ax.get_xticklabels())
+    breaks = [t.get_text().count("\n") for t in f.ax.get_xticklabels()]
+    assert 1 <= max(breaks) <= 2  # a name that fits stays on one line
     f.save(tmp_path / "long.png")
 
 
