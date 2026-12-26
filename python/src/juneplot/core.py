@@ -494,6 +494,8 @@ def check(fig, gap_pt: float = 3.0, data_tol: float = 0.004, allow_on_data=()):
     gap = gap_pt * fig.dpi / 72
     els = _elements(fig, r)
     fb = fig.bbox
+    # names set at 45 degrees: their upright boxes cross, their ink does not
+    turned = {f"tick '{n}'" for n in getattr(fig, "june_turned", ())}
     issues = []
     for name, bb, _ in els:
         if bb.x0 < fb.x0 - 0.5 or bb.y0 < fb.y0 - 0.5 or bb.x1 > fb.x1 + 0.5 or bb.y1 > fb.y1 + 0.5:
@@ -501,6 +503,8 @@ def check(fig, gap_pt: float = 3.0, data_tol: float = 0.004, allow_on_data=()):
     for i in range(len(els)):
         for j in range(i + 1, len(els)):
             (n1, b1, k1), (n2, b2, k2) = els[i], els[j]
+            if k1 == k2 == "tick" and (n1 in turned or n2 in turned):
+                continue
             g = 0 if k1 == k2 == "tick" else gap
             if b1.x0 - g < b2.x1 and b2.x0 - g < b1.x1 and b1.y0 - g < b2.y1 and b2.y0 - g < b1.y1:
                 issues.append(f"{n1} touches {n2}")

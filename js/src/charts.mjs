@@ -8,14 +8,14 @@ import {
   textFormat,
 } from "./numbers.mjs";
 import {
-  CLASSED, DIVERGING, FRAMED, column, filled, fixedTitle, groupOf, isAcross, legendOf, levels, limits, missing, need, numeric, summarise, titleOf,
+  CLASSED, DIVERGING, FRAMED, column, dated, filled, fixedTitle, groupOf, isAcross, legendOf, levels, limits, missing, need, numeric, summarise, titleOf,
   unusable,
 } from "./read.mjs";
 import { colours, pick, rampId, style, textOn, textWidth, write } from "./style.mjs";
 
 const KEYS = ["inline", ...FRAMED];
 const radius = (area) => Math.sqrt(area) / 2;  // matplotlib's s is the diameter squared
-const roomy = (lo, hi, zero = false) => niceLimits(lo - 0.015 * (hi - lo || 1), hi + 0.015 * (hi - lo || 1), zero);
+const roomy = (lo, hi, zero = false) => niceLimits(lo - 0.015 * (hi - lo), hi + 0.015 * (hi - lo), zero);
 const random = (seed, lo, hi) => d3.randomUniform.source(d3.randomLcg(seed))(lo, hi);
 const dot = (g, x, y, r, fill, opacity = null) => g.append("circle").attr("cx", x).attr("cy", y).attr("r", r).attr("fill", fill).attr("opacity", opacity);
 const stroke = (g, d, colour, width) => g.append("path").attr("d", d).attr("fill", "none").attr("stroke", colour).attr("stroke-width", width);
@@ -197,6 +197,7 @@ export const dots = (data, o) => categorical("dot", data, o);
 
 export function line(data, o) {
   const x = need(data, o, "x", "line");
+  [data] = dated(data, x);
   const y = numeric(data, need(data, o, "y", "line"), "y");
   const grp = column(data, groupOf(o), "colour");
   const pair = Array.isArray(o.band);
@@ -229,7 +230,7 @@ export function line(data, o) {
   const years = isNumber && isYears(xs);
   const ends = isNumber ? gridEnds(d3.min(xs), d3.max(xs), years) : null;
   const [first, last] = d3.extent(s, at);
-  const edge = 0.02 * (last - first || 1);
+  const edge = 0.02 * (last - first || (isDate ? 864e5 : 1));
   return {
     x: isNumber ? { lim: o.xlim ?? ends.lim, step: ends.step, plain: years, valued: true }
       : isDate ? { dates: true, lim: o.xlim?.map(Number) ?? [first - edge, last + edge], valued: true }
@@ -254,6 +255,8 @@ export function line(data, o) {
         const delay = lineDelay(i);
         move.draw(stroke(g, runs(l).map((run) => d3.line()(run.map(place))).join(""), l.colour, 1.6).attr("stroke-linejoin", "round"), delay);
         if (move !== still) move.ride(g.append("circle").attr("r", 2.3).attr("fill", l.colour), pts, delay);
+        const alone = runs(l).filter((run) => run.length === 1).map((run) => place(run[0]));  // no line to show them
+        for (const [px, py] of o.points ? [] : alone) move.pop(dot(g, px, py, 1.75, l.colour), px, py, delay + 0.9);
         if (o.points) pts.forEach(([px, py], k) => move.pop(dot(g, px, py, 1.75, l.colour), px, py, delay + (0.9 * k) / pts.length));
       }
     },
@@ -263,8 +266,13 @@ export function line(data, o) {
 // scatter
 
 export function scatter(data, o, shared = {}) {
-  const x = numeric(data, need(data, o, "x", "scatter"), "x");
-  const y = numeric(data, need(data, o, "y", "scatter"), "y");
+  const x = need(data, o, "x", "scatter");
+  const [rows, dates] = dated(data, x);
+  data = rows;
+  if (!dates) numeric(data, x, "x");
+  const y = need(data, o, "y", "scatter");
+  if (dated(data, y)[1]) throw new JuneError(`june.scatter takes dates on the x axis only; use x: "${y}"`);
+  numeric(data, y, "y");
   const grp = column(data, groupOf(o), "colour");
   const sized = o.size == null ? null : numeric(data, column(data, o.size, "size"), "size");
   const { fit = null, corr = null } = o;
@@ -275,7 +283,9 @@ export function scatter(data, o, shared = {}) {
     throw new JuneError(`corr: "${corr}": use "spearman". For Pearson's r, fit: "linear" shows R², which is r squared`);
   }
   const d = filled(data, x, y, ...(grp ? [grp] : []));
-  const [xs, ys] = [d.map((r) => r[x]), d.map((r) => r[y])];
+  const [xs, ys] = [d.map((r) => +r[x]), d.map((r) => r[y])];
+  const DAY = 864e5;
+  const first = dates ? d3.min(xs) : 0;  // fits count days from the first date
   const byNumber = grp !== null && d.every((r) => typeof r[grp] === "number") && new Set(d.map((r) => r[grp])).size > 9;
 
   const [small, large] = sized ? d3.extent(d, (r) => r[sized]) : [];
@@ -306,18 +316,22 @@ export function scatter(data, o, shared = {}) {
   const parts = o.fit_by_group ? [...cmap].map(([name, colour]) => ({ name, colour, keep: d.map((row) => row[grp] === name) }))
     : [{ name: null, colour: null, keep: d.map(() => true) }];
   const stats = !fit && !corr ? [] : parts.map(({ name, colour, keep }) => {
-    const [px, py] = [xs.filter((_, i) => keep[i]), ys.filter((_, i) => keep[i])];
+    const [px, py] = [xs.filter((_, i) => keep[i]).map((v) => (dates ? (v - first) / DAY : v)), ys.filter((_, i) => keep[i])];
     const row = { group: name, n: px.length, ...(fit ? fitLine(fit, px, py, name) : {}) };
     if (corr) ({ rho: row.rho, p: row.rho_p } = spearman(px, py));
+    if (dates && row.gx) row.gx = Array.from(row.gx, (v) => first + v * DAY);
     return { ...row, colour: colour ?? style.ink, band: colour ?? style.muted };
   });
 
-  const ends = gridEnds(d3.min(xs), d3.max(xs), isYears(xs));
+  const years = !dates && isYears(xs);
+  const ends = dates ? null : gridEnds(d3.min(xs), d3.max(xs), years);
+  const edge = 0.02 * (d3.max(xs) - d3.min(xs) || DAY);
   const [lo, hi] = d3.extent(ys);
   const keys = sized && kind !== null ? sizeKeys(small, large) : null;
   return {
     ratio: 0.62,
-    x: { lim: o.xlim ?? ends.lim, step: ends.step, plain: isYears(xs), valued: true },
+    x: dates ? { dates: true, lim: o.xlim?.map(Number) ?? [d3.min(xs) - edge, d3.max(xs) + edge], valued: true }
+      : { lim: o.xlim ?? ends.lim, step: ends.step, plain: years, valued: true },
     y: { lim: o.ylim ?? (two ? [lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)] : roomy(lo, hi, o.zero)), valued: true },
     xlabel: [titleOf(o.xlabel, x), o.xunit], ylabel: [titleOf(o.ylabel, y), o.unit ?? o.yunit],
     key: cmap && { column: grp, cmap, symbol: "dot" }, legend: KEYS.includes(kind) ? kind : null,

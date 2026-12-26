@@ -1,16 +1,18 @@
-"""june.map draws polygons, points, lines and rasters; june.overlay puts several maps on top of each other."""
+"""june.map draws polygons, points, lines and rasters; june.hexmap one hexagon per area; june.overlay puts several maps on
+top of each other."""
 
 import math
 from pathlib import Path
 
 import matplotlib as mpl
+import matplotlib.patheffects as patheffects
 import numpy as np
 from matplotlib.collections import LineCollection, PathCollection
 from matplotlib.patches import Rectangle
 from matplotlib.path import Path as MplPath
 
 from . import charts as C
-from . import core
+from . import core, hexgrid
 
 RASTERS = (".tif", ".tiff", ".vrt", ".img", ".asc")
 NORTH = ("arrow", "half_dart", "tilted_dart", "paper_plane", "star", "meridian")
@@ -18,18 +20,21 @@ SCALEBARS = ("alternating", "hairline", "double", "plain")
 WHOLE_WORLD = ("natearth", "natearth2", "eqearth", "robin", "moll", "wintri", "eck3", "eck4", "kav7", "wag4", "hammer", "aitoff")
 SMALL = 4.0  # inches; narrower maps get the plain scale bar
 NO_DATA = "No data"
+BORDERS = ("paper", "ink")
+HEX = 1000  # width of a hexagon in the units of its axes
 
 
 @C._no_stray_figure
 def map(data, colour=None, color=None, group=None, size=None, base=None, outline=None, labels=None,  # noqa: A001
-        extent=None, inset=None, rotate=0, north=None, scalebar=True, crs=None, breaks=None, classes=6, center=None,
+        region=None, borders="paper", extent=None, inset=None, rotate=0, north=None, scalebar=True, crs=None, breaks=None, classes=6, center=None,
         order=None, palette=None, title=None, unit=None, legend="auto", legend_title=None, width="full", height=None,
         format=None):
     """Draw a map of polygons, points, lines or a raster. data is a GeoDataFrame or a file path. colour= is a
-    column of categories or numbers, or two number columns; size= is a number column for circles or line widths."""
+    column of categories or numbers, or two number columns; size= is a number column for circles or line widths. region= is a
+    column of groups of polygons, with thick borders between them."""
     grp = C._group_arg(*(tuple(c) if isinstance(c, list) else c for c in (colour, color, group)))
     layer = dict(data=data, colour=grp, size=size, labels=labels, breaks=breaks, classes=classes, center=center, order=order,
-                 palette=palette, unit=unit, legend=legend, legend_title=legend_title, format=format)
+                 palette=palette, unit=unit, legend=legend, legend_title=legend_title, format=format, region=region, borders=_borders(borders))
     frame = dict(base=base, outline=outline, extent=extent, inset=inset, rotate=rotate, north=north, scalebar=scalebar, crs=crs)
     return _compose([layer], frame, title, width, height)
 
@@ -41,6 +46,8 @@ def overlay(*maps, title=None, width="full", height=None):
     if len(maps) == 1 and isinstance(maps[0], (list, tuple)):
         maps = tuple(maps[0])
     for f in maps:
+        if isinstance(f, C.Figure) and f.kind == "hexmap":
+            raise C.JuneError("a hex map has no real positions to put other maps on; show it beside a map with june.multipanel(a, b)")
         if not isinstance(f, C.Figure) or not getattr(f, "layers", None):
             raise C.JuneError("june.overlay takes maps: a = june.map(...), b = june.map(...), then june.overlay(a, b)")
     if len(maps) < 2:
@@ -60,6 +67,213 @@ def overlay(*maps, title=None, width="full", height=None):
 
 def _listed(x):
     return [] if x is None else [*x] if isinstance(x, (list, tuple)) else [x]
+
+
+@C._no_stray_figure
+def hexmap(data, colour=None, color=None, group=None, region=None, borders="paper", gaps=False, labels=None, label_format=None,
+           layout=None, rotate=0, breaks=None, classes=6, center=None, order=None, palette=None, title=None, unit=None,
+           legend="auto", legend_title=None, width="full", height=None, format=None):
+    """Draw each area as one hexagon of the same size, near its place on the map. data holds polygons, one row per area.
+    region= is a column of groups to keep together, with borders between them; labels= is a column to print in each hexagon,
+    or once per region when it names the region= column; layout= is a pair of columns (col, row) with your own positions."""
+    grp = C._group_arg(*(tuple(c) if isinstance(c, list) else c for c in (colour, color, group)))
+    if isinstance(grp, tuple):
+        raise C.JuneError("june.hexmap takes one colour column; for two, use june.map")
+    borders = _borders(borders)
+    df, cells = _cells(data, layout, region, rotate)
+    if grp is not None:
+        C._col(df, grp, "colour")
+    named = labels is not None and labels == region
+    if named and grp not in (None, region):
+        raise C.JuneError(f"labels='{labels}' names the regions across their hexagons, which would cover the '{grp}' colours. Use "
+                          f"colour='{region}', or show the names on a second hex map with june.multipanel")
+    if labels is not None:
+        C._col(df, labels, "labels")
+    if named and grp is not None and str(legend).lower() == "auto":
+        legend = None  # the names say it
+    layer = dict(data=_hexagons(df, cells, gaps), colour=grp, size=None, labels=labels, breaks=breaks, classes=classes, center=center,
+                 order=order, palette=palette, unit=unit, legend=legend, legend_title=legend_title, format=format, region=region,
+                 borders=borders, cells=cells, gaps=bool(gaps), label_format=label_format)
+    frame = dict(base=None, outline=None, extent=None, inset=None, rotate=0, north=False, scalebar=False, crs=None)
+    return _compose([layer], frame, title, width, height, "hexmap")
+
+
+def _borders(borders):
+    if borders not in BORDERS:
+        raise C.JuneError(f"borders='{borders}': use {' or '.join(repr(b) for b in BORDERS)}")
+    return borders
+
+
+# hexagons
+
+_layouts = {}  # june.multipanel draws a chart several times
+
+
+def _cells(data, layout, region, rotate):
+    """The rows to draw and the (col, row) of each."""
+    import pandas as pd
+    if layout is not None:
+        if not isinstance(layout, (tuple, list)) or len(layout) != 2:
+            raise C.JuneError('layout= takes two columns, ("col", "row")')
+        df = _vector(data) if isinstance(data, (str, Path)) else C._frame(data)
+        for name in layout:
+            C._col(df, name, "layout")
+            C._numeric(df, name, "layout")
+        if region is not None:
+            C._col(df, region, "region")
+        df = C._filled(df, *layout)
+        at = df[[*layout]].to_numpy(dtype=float)
+        if (at != np.round(at)).any():
+            raise C.JuneError("layout= columns must hold whole numbers; rows count down from the top, and odd rows sit half a hexagon "
+                              "to the right")
+        cells = [(int(q), int(r)) for q, r in at]
+        twice = next((c for i, c in enumerate(cells) if c in cells[:i]), None)
+        if twice:
+            raise C.JuneError(f"layout= puts two rows in one place, column {twice[0]} and row {twice[1]}")
+        return df, cells
+    if isinstance(data, (pd.DataFrame, dict)) and not hasattr(data, "crs"):
+        raise C.JuneError('june.hexmap needs shapes to work out the layout, as a GeoDataFrame or a map file; or give the positions '
+                          'in the data with layout=("col", "row")')
+    g = _vector(data)
+    if _kind(g) != "Polygon":
+        raise C.JuneError("june.hexmap draws one hexagon per polygon; these data are not polygons")
+    groups = None
+    if region is not None:
+        C._col(g, region, "region")
+        groups = [None if v != v or v is None else v for v in g[region]]
+    areas = [[[np.asarray(r.coords)[:, :2] for r in (p.exterior, *p.interiors)] for p in (q.geoms if hasattr(q, "geoms") else [q])]
+             for q in g.to_crs(4326).geometry]
+    key = hash((float(rotate or 0), str(groups), b"".join(r.tobytes() for a in areas for p in a for r in p)))
+    if key not in _layouts:
+        if len(_layouts) > 15:
+            _layouts.pop(next(iter(_layouts)))
+        _layouts[key] = hexgrid.place(areas, float(rotate or 0), groups)
+    return g, _layouts[key]
+
+
+def _middles(cells):
+    return [((q + 0.5 * (r & 1)) * HEX, -r * HEX * math.sqrt(3) / 2) for q, r in cells]
+
+
+def _corners(x, y, share=1.0):
+    a, b = share * HEX / 2, share * HEX / math.sqrt(3)
+    return [(x, y + b), (x + a, y + b / 2), (x + a, y - b / 2), (x, y - b), (x - a, y - b / 2), (x - a, y + b / 2)]
+
+
+def _hexagons(df, cells, gaps):
+    from shapely.geometry import Polygon as Shape
+    shapes = [Shape(_corners(x, y, 0.92 if gaps else 1)) for x, y in _middles(cells)]
+    columns = {k: df[k].to_numpy() for k in df.columns if k != getattr(getattr(df, "geometry", None), "name", None)}
+    # any projection in metres does: the hexagons have no real place
+    return _geopandas().GeoDataFrame(columns, geometry=shapes, crs="+proj=laea +lat_0=0 +lon_0=0 +datum=WGS84 +units=m")
+
+
+def finish_hexagons(f, drawn, la):
+    """Line widths that follow the size of the hexagons, borders between regions, and labels."""
+    ax, cells, g = f.ax, la["cells"], drawn["shapes"]
+    paper = mpl.rcParams["axes.facecolor"]
+    x0, x1 = ax.get_xlim()
+    wide = HEX * ax.bbox.width / f.fig.dpi * 72 / (x1 - x0)  # points across a hexagon
+    ink = la["borders"] == "ink"
+    ax.collections[0].set_linewidths(0 if la["gaps"] else min(1.2, 0.024 * wide + 0.3) * (0.65 if ink else 1))
+    region = None
+    if la["region"] is not None:
+        region = ["" if v is None or v != v else v for v in g[la["region"]]]
+        where, segs = dict(zip(cells, region)), []
+        for c, (x, y) in zip(cells, _middles(cells)):
+            k = _corners(x, y)
+            left, right, upleft, upright, downleft, downright = hexgrid._around(c)
+            for other, a, b in ((right, 1, 2), (downright, 2, 3), (downleft, 3, 4)):
+                if other in where and where[other] != where[c]:
+                    segs.append([k[a], k[b]])
+        lw = min(1.1, 0.4 + 0.02 * wide) if ink else min(3.2, 0.55 + 0.082 * wide) + (0.08 * wide if la["gaps"] else 0)
+        made = LineCollection(segs, colors=[C._ink() if ink else paper], linewidths=lw, zorder=5, capstyle="round")
+        made.set_gid("juneplot-regions")
+        ax.add_collection(made)
+    if la["labels"] is None:
+        return
+    if la["labels"] == la["region"]:
+        _name_regions(f, cells, region, drawn["fill"], wide)
+    else:
+        _label_hexagons(f, cells, g[la["labels"]], la, drawn["fill"], wide)
+
+
+def _label_hexagons(f, cells, values, la, fill, wide):
+    import pandas as pd
+    known = [v for v in values if v is not None and v == v]
+    if pd.api.types.is_numeric_dtype(values) and not pd.api.types.is_bool_dtype(values):
+        d, fmt = C._label_decimals(known), la["label_format"]
+        say = lambda v: (fmt.format(v) if fmt else f"{v:,.{d}f}").replace("-", "−")  # noqa: E731
+    else:
+        say = lambda v: la["label_format"].format(v) if la["label_format"] else str(v)  # noqa: E731
+    texts = ["" if v is None or v != v else say(v) for v in values]
+    usual, room = mpl.rcParams["legend.fontsize"], 0.88 * wide
+    longest = max(texts, key=lambda t: C._text_in(t, usual)) if texts else ""
+    fs = min(usual, usual * room / max(1e-9, C._text_in(longest, usual) * 72))
+    if fs < 6:
+        raise C.JuneError(f"labels='{la['labels']}' don't fit in the hexagons: '{longest}' would be smaller than 6 pt. Use a larger width=, "
+                          "a column of short names, or a shorter label_format=")
+    for t, (x, y), c in zip(texts, _middles(cells), fill):
+        if t:
+            f.ax.annotate(t, (x, y), (0, -0.33 * fs), textcoords="offset points", ha="center", va="baseline", fontsize=fs,
+                          color=_readable(c), zorder=8, annotation_clip=False)
+    f.allow_on_data = tuple(f.allow_on_data) + tuple(sorted({t[:30] for t in texts if t}, key=len, reverse=True))
+
+
+def _name_regions(f, cells, region, fill, wide):
+    """Each region's name on the row of hexagons nearest its middle that is long enough."""
+    fs = mpl.rcParams["font.size"] + 0.5
+    names = []
+    for name in dict.fromkeys(r for r in region if r != ""):
+        own = [i for i, r in enumerate(region) if r == name]
+        text = str(name)
+        need = C._text_in(text, fs) * 72 + 10
+        at = _middles([cells[i] for i in own])
+        mx, my = (sum(v) / len(at) for v in zip(*at))
+        runs = []
+        for q, r in sorted((cells[i] for i in own), key=lambda c: (c[1], c[0])):
+            if runs and runs[-1][-1] == (q - 1, r):
+                runs[-1].append((q, r))
+            else:
+                runs.append([(q, r)])
+        spots = []
+        for run in runs:
+            (a, y), (b, _) = _middles([run[0], run[-1]])
+            slack = (b - a) / 2 + HEX / 2 - need / 2 * HEX / wide
+            if slack >= 0:
+                mid = (a + b) / 2
+                x = min(max(mx, mid - slack), mid + slack)
+                spots.append((math.hypot(x - mx, y - my), y, x))
+        if not spots:
+            raise C.JuneError(f"the name '{text}' is wider than its region. Use a larger width= or shorter names, or leave "
+                              "labels= out to get a legend")
+        _, y, x = min(spots)
+        c = mpl.colors.to_hex(fill[own[0]])
+        f.ax.annotate(text, (x, y), (0, -0.33 * fs), textcoords="offset points", ha="center", va="baseline", fontsize=fs, color=_readable(c),
+                      zorder=9, annotation_clip=False, path_effects=[patheffects.withStroke(linewidth=6, foreground=c)])
+        names.append(text[:30])
+    f.allow_on_data = tuple(f.allow_on_data) + tuple(sorted(names, key=len, reverse=True))
+
+
+def _region_borders(g, region):
+    """The lines between polygons of different regions, without the outer edge of the layer."""
+    C._col(g, region, "region")
+    where = g[region].map(lambda v: "" if v is None or v != v else str(v))
+    shapes = g.geometry.make_valid().groupby(where.to_numpy()).agg(lambda s: s.union_all())
+    x0, y0, x1, y1 = g.total_bounds
+    near = 5e-4 * max(x1 - x0, y1 - y0)
+    out = []
+    for i, a in enumerate(shapes):
+        for b in shapes.iloc[i + 1:]:
+            # a tolerance, as borders of two polygons are often not drawn alike
+            line = a.boundary.intersection(b.buffer(near)) if a.distance(b) < near else None
+            for part in getattr(line, "geoms", [line] if line is not None else []):
+                if part.geom_type == "LineString" and part.length > 3 * near:
+                    out.append(part)
+    from shapely import line_merge
+    from shapely.geometry import MultiLineString
+    whole = line_merge(MultiLineString(out)) if out else None
+    return [] if whole is None else list(getattr(whole, "geoms", [whole]))
 
 
 # reading
@@ -207,7 +421,7 @@ def _mix(share):
     return tuple(paper * (1 - share) + ink * share)
 
 
-def _compose(layers, frame, title, width, height):
+def _compose(layers, frame, title, width, height, kind="map"):
     rasters = {i: _Raster(la["data"]) for i, la in enumerate(layers) if _is_raster(la["data"])}
     shapes = {i: _vector(la["data"]) for i, la in enumerate(layers) if i not in rasters}
     fr = _Frame(rasters[0].corners if 0 in rasters else shapes[0], frame["crs"], frame["rotate"])
@@ -217,7 +431,7 @@ def _compose(layers, frame, title, width, height):
     ax.set_label("june-map")
     ax.set_axis_off()
     ax.grid(False)
-    f = C.Figure(fig, ax, "map", title)
+    f = C.Figure(fig, ax, kind, title)
     f.layers, f.frame = layers, frame
     f.map = dict(fixed=height is not None, metre=fr.metre, tallest=1.15)
 
@@ -273,7 +487,9 @@ def _compose(layers, frame, title, width, height):
         specs.append(dict(style="scalebar", bar=bar))
     if north:
         specs.append(dict(style="north", north=north, rotate=fr.rotate))
-    if any(la["labels"] for la in layers):
+    if kind == "hexmap":
+        specs.append(dict(style="hexagons", drawn=drawn[0], layer=layers[0]))
+    elif any(la["labels"] for la in layers):
         specs.append(dict(style="placenames", layers=[(d, la["labels"]) for d, la in zip(drawn, layers) if la["labels"]]))
     return C._finish(f, *specs)
 
@@ -391,6 +607,8 @@ def _painted(cm, norm, values):
 def _draw_shapes(f, ax, g, la, specs, i, seen):
     kind = _kind(g)
     col, size = la["colour"], la["size"]
+    if la.get("region") and kind != "Polygon":
+        raise C.JuneError("region= draws borders between groups of polygons; these data are " + ("points" if kind == "Point" else "lines"))
     circles = size is not None and kind == "Polygon"
     if size is not None:
         sz = _numbers(g, size, "size")
@@ -438,6 +656,10 @@ def _draw_shapes(f, ax, g, la, specs, i, seen):
     radii = None
     if kind == "Polygon" and not circles:
         _polygons(ax, where, fill, paper, 0.3 if len(g) < 800 else 0.12, z)
+        if la.get("region") and "cells" not in la:
+            ink = la["borders"] == "ink"
+            _lines(ax, _region_borders(g, la["region"]), z + 0.3, "juneplot-regions", color=C._ink() if ink else paper,
+                   lw=0.8 if ink else min(1.6, 0.4 + 0.18 * ax.figure.get_figwidth()))
     elif kind == "LineString":
         widths = np.full(len(g), 1.0)
         if size is not None:
@@ -548,6 +770,8 @@ def draw(f, sp):
         scale_bar(f, sp["bar"])
     elif st == "north":
         north_arrow(f, sp["north"], sp["rotate"])
+    elif st == "hexagons":
+        finish_hexagons(f, sp["drawn"], sp["layer"])
     else:
         place_names(f, sp["layers"])
 

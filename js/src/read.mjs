@@ -18,8 +18,10 @@ export const OPTIONS = {
   dumbbell: ["x", "start", "end", "labels", ...COMMON],
   heatmap: ["x", "y", "value", "breaks", "classes", "center", "labels", "stat", "order", "yorder", "palette", "title", "xlabel",
     "ylabel", "unit", "legend", "legend_title", "width", "height", "format", "animate"],
-  map: [...GROUPS, "size", "base", "outline", "labels", "extent", "inset", "rotate", "north", "scalebar", "crs", "breaks", "classes", "center",
+  map: [...GROUPS, "size", "base", "outline", "labels", "region", "borders", "extent", "inset", "rotate", "north", "scalebar", "crs", "breaks", "classes", "center",
     "order", "palette", "title", "unit", "legend", "legend_title", "width", "height", "format", "animate"],
+  hexmap: [...GROUPS, "region", "borders", "gaps", "labels", "label_format", "layout", "rotate", "breaks", "classes", "center", "order", "palette",
+    "title", "unit", "legend", "legend_title", "width", "height", "format", "animate"],
   overlay: ["title", "width", "height", "animate"],
   multipanel: [...TEXT, "legend", "legend_title", "letters", "width", "height", "animate"],
 };
@@ -73,8 +75,46 @@ export function need(rows, o, role, chart) {
   return column(rows, o[role], role);
 }
 
-export const missing = (v) => v == null || v === "" || Number.isNaN(v);
+export const missing = (v) => v == null || v === "" || Number.isNaN(v) || (v instanceof Date && Number.isNaN(+v));
 export const unusable = (v) => missing(v) || Math.abs(v) === Infinity;
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/** The date a text stands for, in UTC, or null. The same forms as _date_of in charts.py. */
+export function dateOf(text) {
+  const t = text.trim();
+  let [y, mo, d, h, mi, s, away] = [0, 0, 1, 0, 0, 0, 0];
+  let m = /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.exec(t);
+  if (m) {
+    [y, mo, d, h, mi, s] = [m[1], m[3], m[4], m[5] ?? 0, m[6] ?? 0, m[7] ?? 0].map(Number);
+    if (m[8] && m[8] !== "Z") away = Number(`${m[8][0]}1`) * (Number(m[8].slice(1, 3)) * 60 + Number(m[8].slice(-2)));
+  } else if ((m = /^(\d{4})-(\d{2})$/.exec(t))) [y, mo] = [Number(m[1]), Number(m[2])];
+  else if ((m = /^(?:(\d{1,2}) )?([A-Za-z]{3,9})\.? (?:(\d{1,2}), ?)?(\d{4})$/.exec(t))) {
+    const name = m[2].toLowerCase();
+    if (m[1] && m[3]) return null;
+    [y, mo, d] = [Number(m[4]), MONTHS.findIndex((k) => name === k || name === k.slice(0, 3) || (name === "sept" && k === "september")) + 1,
+      Number(m[1] ?? m[3] ?? 1)];
+  } else return null;
+  const at = new Date(Date.UTC(y, mo - 1, d, h, mi, s));
+  const real = at.getUTCMonth() === mo - 1 && at.getUTCDate() === d && h < 24 && mi < 60 && s < 60;
+  return real ? new Date(+at - away * 60000) : null;
+}
+
+/** The rows with a column of dates written as text turned into dates, and whether the column holds dates. */
+export function dated(rows, name) {
+  const known = [...new Set(rows.map((r) => r[name]).filter((v) => !missing(v)))];
+  if (known.length && known.every((v) => v instanceof Date)) return [rows, true];
+  if (!known.length || !known.every((v) => typeof v === "string")) return [rows, false];
+  if (known.every((v) => /^\s*\d{1,2}([/.-])\d{1,2}\1(\d{2}|\d{4})\s*$/.test(v))) {
+    throw new JuneError(`"${name}" holds dates such as "${known[0]}", which don't say whether the day or the month comes first. Convert the `
+      + 'column, for example with d3.utcParse("%d/%m/%Y")');
+  }
+  // 2010-11, 2011-12 are seasons, not months
+  if (known.every((v) => /^\d{4}-\d{2}$/.test(v) && Number(v.slice(5)) === (Number(v.slice(0, 4)) + 1) % 100)) return [rows, false];
+  const dates = new Map(known.map((v) => [v, dateOf(v)]));
+  if ([...dates.values()].includes(null)) return [rows, false];
+  return [rows.map((r) => ({ ...r, [name]: dates.get(r[name]) ?? null })), true];
+}
 
 /** The rows with a value in every named column. */
 export function filled(rows, ...names) {

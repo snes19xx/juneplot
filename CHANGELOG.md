@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.2 (2026-12-26)
+
+- Add `hexmap`, in Python and d3: one hexagon of the same size per area, with borders between regions, gaps, labels, or your own layout.
+- `map` has `region` and `borders`, for thick borders between groups of polygons.
+- `scatter` accepts dates on the x axis, also with `fit` and `corr`. Slopes in `fig.stats` are per day.
+- `line` and `scatter` read dates stored as text, such as `2024-03-01` or `1 March 2024`. Dates such as `03/04/2024` raise a `JuneError`,
+  because the day and month can't be told apart.
+- Long category names break into lines, or are turned 45 degrees, in single charts too. Before, this was only done in a `multipanel`, and names
+  broke at every space.
+- The first date on an axis no longer touches the lowest y label.
+- A line chart draws a point that has no neighbours as a dot.
+- Charts of a single value have plain tick numbers.
+
 ## 0.2.1 (2026-12-24)
 
 - Add `ridgeline`, in Python and d3.

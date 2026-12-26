@@ -456,3 +456,88 @@ def test_one_value_everywhere_on_a_map(cells):
 def test_an_infinite_size_is_refused(stops):
     with pytest.raises(june.JuneError, match="infinite"):
         june.map(stops.assign(riders=np.inf), size="riders")
+
+
+# hex maps
+
+def _around(c):
+    from juneplot.hexgrid import _around as beside
+    return beside(c)
+
+
+def test_every_area_gets_a_hexagon_beside_its_neighbours(cells):
+    f = june.hexmap(cells, colour="n")
+    at = f.layers[0]["cells"]
+    assert len(set(at)) == len(cells) and min(at) >= (0, 0)
+    assert f.map["bar"] is None and f.map["north"] is None
+    side = [(i, j) for i in range(24) for j in (i + 1, i + 6) if j < 24 and (j != i + 1 or j % 6)]
+    assert sum(at[j] in _around(at[i]) for i, j in side) > 0.7 * len(side)
+    _clean(f)
+
+
+def test_regions_hold_together_and_islands_stand_apart(cells):
+    half = cells.assign(side=["west" if i % 6 < 3 else "east" for i in range(24)])
+    at = june.hexmap(half, region="side").layers[0]["cells"]
+    for name in ("west", "east"):
+        left = {c for c, s in zip(at, half.side) if s == name}
+        todo = [left.pop()]
+        while todo:
+            near = left.intersection(_around(todo.pop()))
+            left -= near
+            todo += near
+        assert not left
+    far = half.geometry.where(half.index != 23, half.geometry.translate(400 * CELL, 0))
+    at = june.hexmap(half.set_geometry(far)).layers[0]["cells"]
+    assert not set(_around(at[23])) & set(at[:23])
+    assert max(q for q, _ in at) < 14  # brought closer, so the rest stays readable
+
+
+@pytest.mark.parametrize("size", [9, 13])
+@pytest.mark.parametrize("options", [
+    dict(colour="n"), dict(colour="n", region="side"), dict(colour="n", region="side", borders="ink"), dict(colour="kind", gaps=True),
+    dict(colour="n", labels="n"), dict(colour="side", region="side", labels="side"), dict(region="side", labels="side", gaps=True),
+    dict(colour="n", legend="ledger"), dict(colour="n", rotate=-18, height=5), dict(colour="n", center=10),
+])
+def test_hexmaps_are_clean(cells, size, options):
+    june.use(size=size)
+    _clean(june.hexmap(cells.assign(side=["west" if i % 6 < 3 else "east" for i in range(24)]), title="Cells", **options))
+
+
+def test_region_names_replace_the_legend(cells):
+    named = cells.assign(side=["west" if i % 6 < 3 else "east" for i in range(24)])
+    assert _legends(june.hexmap(named, colour="side", region="side", labels="side")) == []
+    assert _legends(june.hexmap(named, colour="side", region="side")) == [["side", "west", "east"]]
+
+
+def test_a_hexmap_takes_a_layout_without_shapes():
+    import pandas as pd
+    d = pd.DataFrame({"col": [0, 1, 0, 3], "row": [0, 0, 1, 2], "v": [1.0, 2, np.nan, 4], "code": list("ABCD")})
+    f = june.hexmap(d, colour="v", labels="code", layout=("col", "row"))
+    assert f.layers[0]["cells"] == [(0, 0), (1, 0), (0, 1), (3, 2)]
+    _clean(f)
+
+
+@pytest.mark.parametrize("make, says", [
+    (lambda g, s: june.hexmap(s), "not polygons"),
+    (lambda g, s: june.hexmap(g.drop(columns="geometry")), "layout="),
+    (lambda g, s: june.hexmap(g, layout=("n", "m")), "one place|whole numbers"),
+    (lambda g, s: june.hexmap(g, colour="n", region="kind", labels="kind"), "cover the 'n' colours"),
+    (lambda g, s: june.hexmap(g, borders="red"), "'paper' or 'ink'"),
+    (lambda g, s: june.hexmap(g, labels="name", label_format="a long name {}", width="half"), "don't fit"),
+    (lambda g, s: june.hexmap(g, colour=["n", "m"]), "use june.map"),
+    (lambda g, s: june.overlay(june.hexmap(g), june.map(s)), "beside a map"),
+    (lambda g, s: june.map(s, region="line"), "are points"),
+])
+def test_hexmap_refusals(cells, stops, make, says):
+    twin = cells.assign(m=0.0, n=[0.0, 0.0, *range(22)]) if "one place" in says else cells
+    with pytest.raises(june.JuneError, match=says):
+        make(twin, stops)
+
+
+def test_a_map_and_a_hexmap_share_a_legend(cells):
+    side = cells.assign(side=["west" if i % 6 < 3 else "east" for i in range(24)])
+    a = june.map(side, colour="n", region="side", title="Map")
+    lines = next(c for c in a.ax.collections if c.get_gid() == "juneplot-regions").get_segments()
+    assert len(lines) == 1 and np.ptp(lines[0][:, 0]) == pytest.approx(0, abs=10)  # the one border, not the outer edge
+    m = june.multipanel(a, june.hexmap(side, colour="n", region="side", title="Hex map"))
+    assert m.check() == [] and all(len(f.fig.axes) == 1 or f.map["bar"] for f in m.panels)

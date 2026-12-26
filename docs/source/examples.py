@@ -659,6 +659,42 @@ june.multipanel(before, after,
                 legend="classbar",
                 legend_title="Years")
 ''',
+    "hexmap": '''
+june.hexmap(africa, colour="life_2023",
+            region="region",
+            title="Life expectancy in Africa, 2023",
+            legend_title="Years")
+''',
+    "hexmap_names": '''
+june.hexmap(africa, colour="region",
+            region="region",
+            labels="region",
+            title="Regions of Africa")
+''',
+    "hexmap_values": '''
+june.hexmap(africa, colour="life_2023",
+            region="region",
+            borders="ink",
+            labels="life_2023",
+            label_format="{:.0f}",
+            title="Life expectancy in Africa, 2023",
+            legend_title="Years")
+''',
+    "hexmap_panels": '''
+a = june.map(toronto, colour="density",
+             rotate=-18,
+             breaks="quantiles",
+             title="Map")
+b = june.hexmap(toronto, colour="density",
+                rotate=-18,
+                breaks="quantiles",
+                title="Hex map")
+
+june.multipanel(a, b,
+                title="Population density in Toronto",
+                legend="classbar",
+                legend_title="People per km²")
+''',
     "map_north": '''
 a = june.map(italy, north="arrow", title="arrow")
 b = june.map(mexico, north="half_dart", title="half_dart")

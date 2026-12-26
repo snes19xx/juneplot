@@ -58,6 +58,7 @@ export function barLimits(lo, hi) {
 
 // first cell whole, no label in the corner: the left end is an odd half step
 export function gridEnds(lo, hi, integer = false) {
+  if (lo === hi) [lo, hi] = [lo - 1, hi + 1];
   const t = ticks(lo, hi, 7, integer);
   const step = t.length > 1 ? t[1] - t[0] : 1;
   const half = step / 2;

@@ -10,13 +10,13 @@ or `npm install juneplot d3`. The documentation is `docs/index.html`.
   columns by name: `june.bar(df, x="colony", y="mass", error="sd", title="...", unit="kg")`. `june.list("charts")`,
   `june.list("legends")`, `june.list("fits")` and `june.list("errors")` list the options.
 - Save with `june.save("name.png")`. It checks the layout and refuses to write while labels, legends or map
-  elements overlap. Fix the layout (a shorter label, `orient="h"` for long category names, another `legend=`
+  elements overlap. Fix the layout (a shorter label, `orient="h"` for many or very long category names, another `legend=`
   style, a larger `width=`). Never pass `strict=False`.
 - Several charts in one figure: `june.multipanel(a, b)`, or `june.multipanel([a, b], [c])` with a list for each row.
 - d3: `import * as june from "juneplot"`. Same functions and options, passed as an object:
   `june.bar(rows, {x: "colony", y: "mass", error: "sd"})`. `animate: true` is only in d3.
 - Maps: `june.map(gdf, colour="rate", title="...", unit="%")`, for polygons, points, lines and rasters. `june.overlay(a, b)` puts one
-  on another. Use matplotlib with `june.classed`, `june.map_figure` and `june.save(fig, "name.png")` only for what these can't draw.
+  on another. `june.hexmap(gdf, colour="rate", region="province")` draws one hexagon of the same size per area. Use matplotlib with `june.classed`, `june.map_figure` and `june.save(fig, "name.png")` only for what these can't draw.
 - Save PNG at 600 dpi. Do not add a PDF copy.
 
 ## Rules

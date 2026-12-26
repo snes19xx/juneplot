@@ -5,14 +5,14 @@ import * as d3 from "d3";
 import * as charts from "./charts.mjs";
 import { layout, natural, paint } from "./layout.mjs";
 import { motion, onView } from "./motion.mjs";
-import { compose, layerOptions } from "./maps.mjs";
+import { compose, hexagons, layerOptions } from "./maps.mjs";
 import { arrange } from "./multipanel.mjs";
 import { JuneError } from "./numbers.mjs";
 import { read } from "./read.mjs";
 import { PALETTES, PAPER, SERIF, colours, paletteRows, setStyle, style } from "./style.mjs";
 
 export { JuneError, PALETTES, colours, colours as colors };
-export const version = "0.2.1";
+export const version = "0.2.2";
 
 const WIDTHS = { full: 7.2, half: 3.5 };
 let current = null;
@@ -53,6 +53,7 @@ const CATALOGUES = {
     raincloud: "show the shape, spread and every value per category",
     ridgeline: "show how a distribution changes over an ordered series, such as months",
     map: "draw polygons, points or lines from GeoJSON",
+    hexmap: "draw areas as hexagons of one size, near their places on the map",
     overlay: "draw maps on top of each other: june.overlay(a, b)",
     multipanel: "put several charts in one figure: june.multipanel(a, b) or june.multipanel([a, b], [c])",
   },
@@ -143,11 +144,21 @@ export function map(data, options) {
   return render("map", o, (opts, shared) => ({ ...compose([{ data, o: opts }], opts, shared), layers: [{ data, o: layerOptions(o) }] }));
 }
 
+/** Draw each area as one hexagon of the same size, near its place on the map. region: keeps groups together, with borders between them;
+ *  labels: prints a column in each hexagon, or once per region; layout: is your own [col, row] columns. */
+export function hexmap(data, options) {
+  const o = read("hexmap", options);
+  return render("hexmap", o, hexagons(data, o));
+}
+
 /** Draw maps on top of each other, the first at the bottom. The first sets the projection, rotation and extent. */
 export function overlay(...args) {
   const last = args.at(-1);
   const o = read("overlay", last && !Array.isArray(last) && !last.june ? args.pop() : {});
   const maps = args.flat();
+  if (maps.some((f) => f?.june?.spec?.kind === "hexmap")) {
+    throw new JuneError("a hex map has no real positions to put other maps on; show it beside a map with june.multipanel(a, b)");
+  }
   if (!maps.every((f) => f?.june?.spec?.layers)) {
     throw new JuneError("june.overlay takes maps: const a = june.map(...), then june.overlay(a, b)");
   }

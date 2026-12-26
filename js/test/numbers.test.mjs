@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { divRamp, ramp } from "../src/colour.mjs";
 import { barLimits, binCounts, binEdges, classBreaks, classEdges, edgeFormat, fitLine, gridEnds, kde, niceLimits, sigmaBreaks, spearman, spread } from "../src/numbers.mjs";
+import { place } from "../src/hexgrid.mjs";
 import PALETTES from "../src/palettes.mjs";
+import { dateOf } from "../src/read.mjs";
 
 const ref = JSON.parse(readFileSync(new URL("python-reference.json", import.meta.url)));
 const close = (got, want, tol = 1e-6) => got.length === want.length
@@ -51,3 +53,15 @@ test("class labels are not rounded", () => {
     [[0, 0.5, 1], "0.0 0.5 1.0"], [[0, 0.1, 0.2], "0.0 0.1 0.2"], [[0, 0.01, 0.02], "0.00 0.01 0.02"], [[0, 2.5, 5], "0.0 2.5 5.0"],
     [[1 / 3, 2 / 3, 1], "0.3 0.7 1.0"]]) assert.equal(edges.map(edgeFormat(edges)).join(" "), want);
 });
+
+test("dates written as text", () => {
+  for (const [text, want] of ref.dates) assert.equal(dateOf(text)?.toISOString() ?? null, want, text);
+});
+
+for (const [name, rotate, region, want] of ref.hexmaps) {
+  test(`hexagons of ${name}`, () => {
+    const list = JSON.parse(readFileSync(new URL(`../../docs/source/maps/${name}.geojson`, import.meta.url))).features;
+    const areas = list.map(({ geometry: { type, coordinates } }) => (type === "Polygon" ? [coordinates] : coordinates));
+    assert.deepEqual(place(areas, rotate, region && list.map((f) => f.properties[region])), want);
+  });
+}

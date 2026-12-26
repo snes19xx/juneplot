@@ -9,12 +9,15 @@
 from __future__ import annotations
 
 import builtins
+import datetime
 import difflib
 import math
+import re
 from pathlib import Path
 
 import matplotlib as mpl
 import matplotlib.category
+import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -47,6 +50,7 @@ CHARTS = {
     "raincloud": "show the shape, spread and every value per category",
     "ridgeline": "show how a distribution changes over an ordered series, such as months",
     "map": "draw polygons, points, lines or a raster (needs geopandas)",
+    "hexmap": "draw areas as hexagons of one size, near their places on the map (needs geopandas)",
     "overlay": "draw maps on top of each other: june.overlay(a, b)",
     "multipanel": "put several charts in one figure: june.multipanel(a, b) or june.multipanel([a, b], [c])",
 }
@@ -222,7 +226,6 @@ class Figure:
         self.call = self.key = self.scale = None  # what june.multipanel needs to redraw and share legends
         self.map = None  # set by june.map
         self.extra = []
-        self.turned = set()  # x labels a narrow panel set at 45 degrees
         # a later june.use in the same cell must not restyle this chart
         self.rc = {k: v for k, v in mpl.rcParams.items() if k.startswith(("savefig.", "font.", "mathtext."))}
         self.dpi = _dpi
@@ -387,6 +390,58 @@ def _numeric(df, name, role, finite=True):
         raise JuneError(f"{role}='{name}' must hold numbers, but it holds {df[name].dtype} values")
     if finite and np.isinf(df[name].to_numpy(dtype=float, na_value=np.nan)).any():
         raise JuneError(f"{role}='{name}' holds infinite values, often from a division by zero; replace them or leave those rows out")
+
+
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+
+
+def _date_of(text):
+    """The date a text stands for, in UTC, or None. The same forms as dateOf in js/src/read.mjs."""
+    t = text.strip()
+    m = re.fullmatch(r"(\d{4})([-/])(\d{1,2})\2(\d{1,2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?", t)
+    if m:
+        y, _, mo, d, h, mi, s, zone = m.groups()
+        away = 0 if zone in (None, "Z") else int(zone[0] + "1") * (int(zone[1:3]) * 60 + int(zone[-2:]))
+        parts = (y, mo, d, h or 0, mi or 0, s or 0)
+    else:
+        away = 0
+        if m := re.fullmatch(r"(\d{4})-(\d{2})", t):
+            parts = (m[1], m[2], 1)
+        elif m := re.fullmatch(r"(?:(\d{1,2}) )?([A-Za-z]{3,9})\.? (?:(\d{1,2}), ?)?(\d{4})", t):
+            name = m[2].lower()
+            full = [k for k in range(1, 13) if name in (_MONTHS[k - 1], _MONTHS[k - 1][:3], "sept" if k == 9 else None)]
+            if not full or m[1] and m[3]:
+                return None
+            parts = (m[4], full[0], m[1] or m[3] or 1)
+        else:
+            return None
+    try:
+        return datetime.datetime(*map(int, parts)) - datetime.timedelta(minutes=away)
+    except ValueError:
+        return None
+
+
+def _dated(df, name):
+    """The data with a column of dates written as text turned into dates, and whether the column holds dates."""
+    import pandas as pd
+    col = df[name]
+    if pd.api.types.is_datetime64_any_dtype(col):
+        return df, True
+    if pd.api.types.infer_dtype(col, skipna=True) in ("date", "datetime"):
+        return df.assign(**{name: pd.to_datetime(col)}), True
+    texts = [*col.dropna().unique()]
+    if not texts or not all(isinstance(v, str) for v in texts):
+        return df, False
+    if all(re.fullmatch(r"\s*\d{1,2}([/.-])\d{1,2}\1(\d{2}|\d{4})\s*", v) for v in texts):
+        raise JuneError(f"'{name}' holds dates such as '{texts[0]}', which don't say whether the day or the month comes first. Convert the "
+                        f"column, for example with pd.to_datetime(df['{name}'], format='%d/%m/%Y')")
+    # 2010-11, 2011-12 are seasons, not months
+    if all(re.fullmatch(r"\d{4}-\d{2}", v) and int(v[5:]) == (int(v[:4]) + 1) % 100 for v in texts):
+        return df, False
+    dates = {v: _date_of(v) for v in texts}
+    if None in dates.values():
+        return df, False
+    return df.assign(**{name: pd.to_datetime(col.map(dates))}), True
 
 
 def _filled(df, *names):
@@ -598,13 +653,15 @@ def _bar_limits(lo, hi):
 
 def _roomy(lo, hi, zero=False):
     """Round limits with a little room, so points on the extreme values are not cut in half."""
-    pad = 0.015 * (hi - lo or 1)
+    pad = 0.015 * (hi - lo)
     return _nice_limits(lo - pad, hi + pad, zero=zero)
 
 
 def _grid_ends(axis, lo, hi, integer=False):
     """Set an x range that starts and ends on a grid line, one whole minor cell beyond the data, so the
     first and last cells are full squares and the corner tick labels stay apart. Returns the limits."""
+    if lo == hi:
+        lo, hi = lo - 1, hi + 1
     ticks = MaxNLocator(nbins=7, steps=[1, 2, 2.5, 5, 10], integer=integer).tick_values(lo, hi)
     step = float(ticks[1] - ticks[0]) if len(ticks) > 1 else 1.0
     half = step / 2
@@ -1450,10 +1507,10 @@ def _finish(f, *specs):
     if f.map:
         from . import maps
         maps.fit(f)
-    elif _panel and _fit_x_labels(f):
+    elif _fit_x_labels(f) | _clear_corner(f):
         _layout(fig)
     order = ("barlabels", "direct", "inline", *CLASSED, *DIVERGING, "scalebar", "keybox", "plate", "circles", "lines", "bisquare",
-             "bidiamond", "inset", "north", "placenames", "stats")
+             "bidiamond", "inset", "north", "placenames", "hexagons", "stats")
     plates, rows = [], []
     for sp in sorted(specs, key=lambda d: order.index(d["style"])):
         st = sp["style"]
@@ -1518,7 +1575,7 @@ def _wrapped(text, width, size):
 
 
 def _fit_x_labels(f):
-    """In a narrow panel, make crowded x labels fit: names break at spaces, then turn 45 degrees; numbers
+    """Make crowded x labels fit: names break into up to three lines, then turn 45 degrees; numbers
     keep every second or third label. True if anything changed."""
     ax, fig = f.ax, f.fig
     gap = 3 * fig.dpi / 72
@@ -1539,11 +1596,15 @@ def _fit_x_labels(f):
     if isinstance(axis.get_major_formatter(), (mpl.ticker.FixedFormatter, mpl.ticker.FuncFormatter,
                                                mpl.category.StrCategoryFormatter)):
         names = [t.get_text() for t in ax.get_xticklabels()]
-        ax.set_xticks(ticks, [n.replace(" ", "\n") for n in names])
-        if crowded():
+        lo, hi = ax.get_xlim()
+        step = np.diff(np.sort(ticks)).min() * ax.bbox.width / abs(hi - lo)
+        lines = [_wrapped(n, (step - 1.2 * gap) / fig.dpi, mpl.rcParams["xtick.labelsize"]) for n in names]
+        ax.set_xticks(ticks, lines)
+        if crowded() or max(n.count("\n") for n in lines) > 2:
             ax.set_xticks(ticks, names)
             plt.setp(ax.get_xticklabels(), rotation=45, ha="right", rotation_mode="anchor")
-            f.turned = {n[:30] for n in names}
+            if step * math.sqrt(0.5) >= mpl.rcParams["xtick.labelsize"] * fig.dpi / 72:
+                fig.june_turned = {n[:30] for n in names}
         return True
     lo, hi = sorted(ax.get_xlim())
     ticks = [t for t in ticks if lo - 1e-9 <= t <= hi + 1e-9]
@@ -1552,6 +1613,20 @@ def _fit_x_labels(f):
         ax.set_xticks(ticks, [t if i % every == 0 else "" for i, t in enumerate(texts)])
         if not crowded():
             break
+    return True
+
+
+def _clear_corner(f):
+    """Leave out a first date that would run into the lowest y label. True if it did."""
+    ax, fig = f.ax, f.fig
+    if not isinstance(ax.xaxis.get_converter() if _mpl_at_least(3, 10) else ax.xaxis.converter, (mdates.DateConverter, mdates._SwitchableDateConverter)):
+        return False
+    fig.canvas.draw()
+    lo, hi = sorted(ax.get_xlim())
+    ticks = [t for t in ax.xaxis.get_major_ticks() if lo <= t.get_loc() <= hi]
+    if len(ticks) < 3 or ticks[0].label1.get_window_extent().x0 >= ax.bbox.x0 - 2 * fig.dpi / 72:
+        return False
+    ax.set_xticks([t.get_loc() for t in ticks], ["", *(t.label1.get_text() for t in ticks[1:])])
     return True
 
 
@@ -1905,6 +1980,7 @@ def line(data, x, y, colour=None, color=None, group=None, points=False, band=Non
     _col(df, x, "x")
     _col(df, y, "y")
     _numeric(df, y, "y")
+    df, _ = _dated(df, x)
     grp = _col(df, _group_arg(colour, color, group), "colour")
     keys = [grp, x] if grp else [x]
     _filled(df, *keys, y)
@@ -1938,6 +2014,10 @@ def line(data, x, y, colour=None, color=None, group=None, points=False, band=Non
             ax.fill_between(xs, l_, h_, color=c, alpha=0.18, lw=0, zorder=1)
             lo, hi = min(lo, np.nanmin(l_)), max(hi, np.nanmax(h_))
         ax.plot(xs, vals, color=c, zorder=3, marker="o" if points else None, ms=3.5)
+        there = np.isfinite(np.concatenate([[np.nan], vals, [np.nan]]))
+        alone = there[1:-1] & ~there[:-2] & ~there[2:]
+        if alone.any() and not points:  # a point between two gaps has no line to show it
+            ax.plot(xs[alone], vals[alone], color=c, zorder=3, marker="o", ms=3.5, ls="none")
         lo, hi = min(lo, np.nanmin(vals)), max(hi, np.nanmax(vals))
         known = np.flatnonzero(np.isfinite(vals))
         if len(known):
@@ -1976,11 +2056,16 @@ def scatter(data, x, y, colour=None, color=None, group=None, size=None, fit=None
             xlim=None, ylim=None, format=None):
     """Show how two numbers relate. colour= takes a category or a number column. fit= draws a fitted
     line with its 95 % band ('linear', 'exponential' or 'logistic'), corr='spearman' a rank correlation;
-    either one always shows its statistic (R², or the measure that suits the model) in an empty corner."""
+    either one always shows its statistic (R², or the measure that suits the model) in an empty corner. With dates
+    on x, slopes in fig.stats are per day and the intercept is at the first date."""
     df = _frame(data)
-    for c, r in ((x, "x"), (y, "y")):
-        _col(df, c, r)
-        _numeric(df, c, r)
+    df, dates = _dated(df, _col(df, x, "x"))
+    if not dates:
+        _numeric(df, x, "x")
+    _col(df, y, "y")
+    if _dated(df, y)[1]:
+        raise JuneError(f"june.scatter takes dates on the x axis only; use x='{y}'")
+    _numeric(df, y, "y")
     grp = _col(df, _group_arg(colour, color, group), "colour")
     sz = _col(df, size, "size")
     if sz:
@@ -1994,6 +2079,8 @@ def scatter(data, x, y, colour=None, color=None, group=None, size=None, fit=None
     fig, ax = _figure(width, height, 0.62)
     f = Figure(fig, ax, "scatter", title)
     import pandas as pd
+    xv = mdates.date2num(d[x]) if dates else d[x].to_numpy(dtype=float)
+    first = xv.min() if dates else 0  # fits count days from the first date
     numeric_colour = grp is not None and pd.api.types.is_numeric_dtype(d[grp]) and d[grp].nunique() > 9
     if sz:
         v = d[sz].to_numpy(dtype=float)
@@ -2015,7 +2102,7 @@ def scatter(data, x, y, colour=None, color=None, group=None, size=None, fit=None
         cm, norm, edges = _make_scale(numbers[np.isfinite(numbers)], num_style, _ramp_id(palette, "sequential"), breaks, 6, pale=True)
         if _panel and _panel["scale"]:
             cm, norm, edges = _panel["scale"]
-        ax.scatter(d[x], yv, c=d[grp], cmap=cm, norm=norm, s=sizes, lw=0, zorder=3)
+        ax.scatter(xv, yv, c=d[grp], cmap=cm, norm=norm, s=sizes, lw=0, zorder=3)
         bar_args = (cm, norm, _bar_title(legend_title) if legend_title is not None else grp, _edge_fmt(edges))
         f.scale = dict(column=grp, values=numbers, center=None, classes=6, title=bar_args[2], pale=True,
                        palette=_ramp_id(palette, "sequential"))
@@ -2024,11 +2111,11 @@ def scatter(data, x, y, colour=None, color=None, group=None, size=None, fit=None
         cmap = _cat_colours(levels, palette)
         for lv in levels:
             m = (d[grp] == lv).to_numpy()
-            ax.scatter(d[x][m], yv[m], s=sizes[m] if sz else sizes, color=cmap[lv], lw=0, zorder=3,
+            ax.scatter(xv[m], yv[m], s=sizes[m] if sz else sizes, color=cmap[lv], lw=0, zorder=3,
                        alpha=0.55 if fit == "logistic" else 0.9)
     else:
         one = _cat_colours(["_"], palette)["_"]
-        ax.scatter(d[x], yv, s=sizes, color=one, lw=0, zorder=3, alpha=0.55 if fit == "logistic" else 1)
+        ax.scatter(xv, yv, s=sizes, color=one, lw=0, zorder=3, alpha=0.55 if fit == "logistic" else 1)
 
     if fit_by_group and (grp is None or numeric_colour):
         raise JuneError("fit_by_group=True needs colour= to name a column of categories")
@@ -2036,13 +2123,13 @@ def scatter(data, x, y, colour=None, color=None, group=None, size=None, fit=None
         [(None, np.ones(len(d), bool), None)]
     f.stats, lines = [], []
     for lv, m, col in parts:
-        xs, ys = d[x].to_numpy(dtype=float)[m], d[y].to_numpy(dtype=float)[m]
+        xs, ys = xv[m] - first, d[y].to_numpy(dtype=float)[m]
         row = {"group": lv, "n": len(xs)}
         if fit:
             res = _fit(fit, xs, ys, lv)
             line_col = col or _ink()
-            ax.fill_between(res["gx"], res["lo"], res["hi"], color=col or core.MUTED, alpha=0.15, lw=0, zorder=2)
-            ax.plot(res["gx"], res["fy"], color=line_col, lw=1.1, zorder=4)
+            ax.fill_between(res["gx"] + first, res["lo"], res["hi"], color=col or core.MUTED, alpha=0.15, lw=0, zorder=2)
+            ax.plot(res["gx"] + first, res["fy"], color=line_col, lw=1.1, zorder=4)
             row.update({k: v for k, v in res.items() if k not in ("gx", "fy", "lo", "hi")})
         if corr:
             row["rho"], row["rho_p"] = _spearman(xs, ys)
@@ -2050,13 +2137,18 @@ def scatter(data, x, y, colour=None, color=None, group=None, size=None, fit=None
         lines.append((_stat_text(row, fit, corr, show_n, show_p, lv), col or _ink()))
     if zero:
         ax.axhline(0, color=core.MUTED, lw=0.8, zorder=2)
-    ax.set_xlim(*(xlim or _grid_ends(ax.xaxis, d[x].min(), d[x].max(), integer=_is_years(d[x].to_numpy()))))
+    if dates:
+        ax.xaxis_date(getattr(d[x].dt, "tz", None))
+        edge = 0.02 * (np.ptp(xv) or 1)
+        ax.set_xlim(*(xlim or (xv.min() - edge, xv.max() + edge)))
+    else:
+        ax.set_xlim(*(xlim or _grid_ends(ax.xaxis, xv.min(), xv.max(), integer=_is_years(d[x].to_numpy()))))
+        ax.xaxis.set_major_formatter(_Numbers(plain=_is_years(d[x].to_numpy())))
     if fit == "logistic" and not ylim:
         # two outcomes: hug them, as round limits would add values y can't take
         lo_y, hi_y = d[y].min(), d[y].max()
         ylim = (lo_y - 0.05 * (hi_y - lo_y), hi_y + 0.05 * (hi_y - lo_y))
     ax.set_ylim(*(ylim or _roomy(d[y].min(), d[y].max(), zero=zero)))
-    ax.xaxis.set_major_formatter(_Numbers(plain=_is_years(d[x].to_numpy())))
     ax.yaxis.set_major_formatter(_Numbers(format))
     _grid(ax)
     _titles(ax, title, _label(_axis_title(xlabel, x), xunit),

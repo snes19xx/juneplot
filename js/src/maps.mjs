@@ -1,9 +1,10 @@
 // Maps from GeoJSON: polygons, points and lines, over a grey base, with a scale bar, north arrow, inset and names.
 import * as d3 from "d3";
+import { around, place } from "./hexgrid.mjs";
 import { circlesLegend, linesLegend, makeScale, twoWayLegend } from "./legends.mjs";
-import { JuneError, sizeKeys } from "./numbers.mjs";
+import { JuneError, labelDecimals, sizeKeys, textFormat } from "./numbers.mjs";
 import {
-  CLASSED, DIVERGING, FRAMED, column, fixedTitle, groupOf, legendOf, levels, missing, numeric, unusable,
+  CLASSED, DIVERGING, FRAMED, column, filled, fixedTitle, groupOf, legendOf, levels, missing, numeric, unusable,
 } from "./read.mjs";
 import { bivariate, pick, rampId, style, textOn, textWidth, write } from "./style.mjs";
 
@@ -19,7 +20,7 @@ export const grey = (share) => d3.interpolateRgb(style.paper, style.ink)(share);
 
 // reading GeoJSON
 
-function features(data, role) {
+function features(data, role, raw = false) {
   const list = Array.isArray(data) ? data : data?.type === "FeatureCollection" ? data.features : data?.type === "Feature" ? [data]
     : data?.coordinates || data?.geometries ? [{ type: "Feature", properties: {}, geometry: data }] : null;
   if (!list) {
@@ -38,7 +39,7 @@ function features(data, role) {
   if (Math.abs(x) > 360 || Math.abs(y) > 90) {
     throw new JuneError(`${role} must be in longitude and latitude, as GeoJSON is; these coordinates are projected (${x}, ${y})`);
   }
-  return kept.map(rewound);
+  return raw ? kept : kept.map(rewound);
 }
 
 // d3 reads a ring wound the wrong way as everything outside it
@@ -124,19 +125,21 @@ function outerEdges(list) {
 // composing
 
 const LAYER = ["colour", "color", "group", "size", "labels", "breaks", "classes", "center", "order", "palette", "unit", "legend", "legend_title",
-  "format"];
+  "format", "region", "borders"];
 
-/** What june.map draws for one or more layers: [{data, o}]. The first sets the projection, rotation and extent. */
+/** What june.map draws for one or more layers: [{data, o}]. The first sets the projection, rotation and extent. A layer of june.hexmap
+ *  has its hexagons in hex. */
 export function compose(layers, o, shared = {}) {
-  const lists = layers.map((l) => features(l.data, "data"));
+  const lists = layers.map((l) => l.hex?.shapes ?? features(l.data, "data"));
   const rotate = Number(o.rotate ?? 0);
-  const { projection, world, centre } = suited(lists[0], o.crs, rotate);
+  const { projection, world, centre } = layers[0].hex ? { projection: d3.geoIdentity().scale(FINE), world: false, centre: [0, 0] }
+    : suited(lists[0], o.crs, rotate);
   const north = furniture("north", o.north ?? (rotate ? "tilted_dart" : false), NORTH, "arrow");
   const bar = furniture("scalebar", o.scalebar ?? true, SCALEBARS, "auto");
   const base = listed(o.base).map((g) => features(g, "base"));
   const outline = listed(o.outline).map((g) => features(g, "outline"));
   const seen = { used: 0, columns: new Map(), keys: [], scales: [] };
-  const parts = layers.map((l, i) => layer(lists[i], l.o, i, projection, shared, seen));
+  const parts = layers.map((l, i) => layer(lists[i], l.o, i, projection, shared, seen, l.hex));
 
   const bounds = (list) => d3.geoPath(projection).bounds(collection(list));
   let boxes = [...lists, ...outline].map(bounds);
@@ -232,7 +235,7 @@ const merge = (all) => ({ boxes: all.flatMap((a) => a.boxes ?? []), dots: all.fl
 
 // one layer
 
-function layer(list, o, i, projection, shared, seen) {
+function layer(list, o, i, projection, shared, seen, hex) {
   const kind = kindOf(list);
   const rows = list.map((f) => f.properties ?? {});
   const given = groupOf(o);
@@ -299,7 +302,12 @@ function layer(list, o, i, projection, shared, seen) {
       : circlesLegend({ values: keys.map(say), radii: keys.map(radius), title: sizeTitle }));
   }
 
+  if (o.borders != null && !["paper", "ink"].includes(o.borders)) throw new JuneError(`borders: "${o.borders}": use "paper" or "ink"`);
+  if (o.region != null && kind !== "Polygon") {
+    throw new JuneError(`region: draws borders between groups of polygons; these data are ${kind === "Point" ? "points" : "lines"}`);
+  }
   const flat = list.map((f) => planar(projection, f));
+  const split = o.region == null || hex ? [] : regionBorders(flat, regionsOf(rows, o.region));
   const centres = kind === "Point" ? list.map((f) => projection(f.geometry.type === "Point" ? f.geometry.coordinates : f.geometry.coordinates[0]))
     : kind === "Polygon" && (circles || o.labels) ? flat.map(middle) : flat.map((lines) => lines[0]?.[Math.floor(lines[0].length / 2)] ?? [0, 0]);
   const r = rows.map((_, k) => (!size ? 1.87 : Number.isNaN(sizes[k]) ? 0 : radius(sizes[k])));
@@ -321,7 +329,8 @@ function layer(list, o, i, projection, shared, seen) {
           if (kind === "Polygon") {
             el.attr("fill", circles ? grey(0.07) : fill[k]).attr("stroke", style.paper);
             // browsers draw a line thinner than a pixel in steps, so a pixel at half strength stands in for a hairline
-            if (list.length < 800) el.attr("stroke-width", 0.75).attr("stroke-opacity", 0.5);
+            if (hex) el.attr("stroke-width", hex.edge(sx)).attr("stroke", hex.gaps ? null : style.paper);
+            else if (list.length < 800) el.attr("stroke-width", 0.75).attr("stroke-opacity", 0.5);
             else el.attr("stroke-width", 0.12);
             move.fade(el, circles ? 0 : wait(sx(centres[k][0])), 0, 0, 0.5);
           } else {
@@ -329,6 +338,13 @@ function layer(list, o, i, projection, shared, seen) {
             move.draw(el, 0.2 + (0.6 * k) / list.length);
           }
         });
+      }
+      if (hex) hex.borders(g, sx, sy, move);
+      if (split.length) {
+        const ink = o.borders === "ink";
+        move.fade(g.append("path").attr("class", "june-regions").attr("d", split.map((run) => d3.line()(run.map(([x, y]) => [sx(x), sy(y)]))).join(""))
+          .attr("fill", "none").attr("stroke", ink ? style.ink : style.paper).attr("stroke-linejoin", "round").attr("stroke-linecap", "round")
+          .attr("stroke-width", ink ? 0.8 : Math.min(1.6, 0.42 + (0.18 * (right - left)) / 72)), 0.9);
       }
       if (!dots) return;
       for (const k of d3.sort(d3.range(list.length), (q) => -r[q])) {
@@ -339,8 +355,178 @@ function layer(list, o, i, projection, shared, seen) {
       }
     },
     names(sheet, sx, sy, move, taken) {
-      if (names) placeNames({ names, kind: dots ? "Point" : kind, centres, flat, r, fill }, sheet, sx, sy, move, taken);
+      if (hex) hex.labels(sheet, sx, sy, move, fill);
+      else if (names) placeNames({ names, kind: dots ? "Point" : kind, centres, flat, r, fill }, sheet, sx, sy, move, taken);
     } };
+}
+
+// hexagons
+
+const regionsOf = (rows, name) => rows.map((r) => (missing(r[column(rows, name, "region")]) ? "" : r[name]));
+
+/** The lines between polygons of different regions, without the outer edge of the layer. */
+function regionBorders(flat, region) {
+  const boxes = flat.map((lines) => [0, 1].map((k) => d3.extent(lines.flat(), (p) => p[k])));
+  const near = 5e-4 * d3.max([0, 1], (k) => d3.max(boxes, (b) => b[k][1]) - d3.min(boxes, (b) => b[k][0]));
+  const names = [...new Set(region)];
+  const holds = (j, [x, y]) => {
+    const [[a, b], [c, d]] = boxes[j];
+    return x >= a && x <= b && y >= c && y <= d && flat[j].filter((l) => d3.polygonContains(l, [x, y])).length % 2 === 1;
+  };
+  const out = [];
+  flat.forEach((lines, i) => lines.forEach((line) => {
+    let run = null;
+    for (const [a, b] of d3.pairs(line)) {
+      const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (!long) continue;
+      // just past the middle of the edge, on both sides: which region is there
+      const beside = [1, -1].map((s) => [(a[0] + b[0]) / 2 - (s * near * (b[1] - a[1])) / long, (a[1] + b[1]) / 2 + (s * near * (b[0] - a[0])) / long]);
+      const other = region.some((r, j) => r !== region[i] && names.indexOf(r) > names.indexOf(region[i]) && beside.some((p) => holds(j, p)));
+      if (!other) run = null;
+      else if (run) run.push(b);
+      else out.push(run = [a, b]);
+    }
+  }));
+  return out;
+}
+
+const middleOf = ([q, r]) => [q + 0.5 * (r & 1), (r * Math.sqrt(3)) / 2];
+
+function corners([x, y], share = 1) {
+  const [a, b] = [share / 2, share / Math.sqrt(3)];
+  return [[x, y - b], [x + a, y - b / 2], [x + a, y + b / 2], [x, y + b], [x - a, y + b / 2], [x - a, y - b / 2]];
+}
+
+/** What june.hexmap draws: one hexagon per area. Returns prepare(options, shared), so the layout is worked out once. */
+export function hexagons(data, o) {
+  const given = groupOf(o);
+  if (Array.isArray(given)) throw new JuneError("june.hexmap takes one colour column; for two, use june.map");
+  const { rows, cells } = hexCells(data, o);
+  const region = o.region == null ? null : regionsOf(rows, o.region);
+  if (given !== null) column(rows, given, "colour");
+  if (o.labels != null) column(rows, o.labels, "labels");
+  const named = o.labels != null && o.labels === o.region;
+  if (named && given !== null && given !== o.region) {
+    throw new JuneError(`labels: "${o.labels}" names the regions across their hexagons, which would cover the "${given}" colours. Use `
+      + `colour: "${o.region}", or show the names on a second hex map with june.multipanel`);
+  }
+  const middles = cells.map(middleOf);
+  const shapes = rows.map((properties, i) => {
+    const ring = corners(middles[i], o.gaps ? 0.92 : 1);
+    return { type: "Feature", properties, geometry: { type: "Polygon", coordinates: [[...ring, ring[0]]] } };
+  });
+  const ink = o.borders === "ink";
+  const wide = (sx) => Math.abs(sx(FINE) - sx(0));  // points across a hexagon
+  const hex = { shapes, gaps: o.gaps,
+    edge: (sx) => (o.gaps ? 0 : Math.min(1.2, 0.024 * wide(sx) + 0.3) * (ink ? 0.65 : 1)),
+    borders(g, sx, sy, move) {
+      if (!region) return;
+      const where = new Map(cells.map((c, i) => [c.join(), region[i]]));
+      const lines = cells.flatMap((c, i) => {
+        const [, right, , , downLeft, downRight] = around(c);
+        const k = corners(middles[i]).map(([x, y]) => [sx(x * FINE), sy(y * FINE)]);
+        return [[right, 1, 2], [downRight, 2, 3], [downLeft, 3, 4]]
+          .filter(([other]) => where.has(other.join()) && where.get(other.join()) !== region[i]).map(([, a, b]) => `M${k[a]}L${k[b]}`);
+      });
+      const w = wide(sx);
+      move.fade(g.append("path").attr("class", "june-regions").attr("d", lines.join("") || null).attr("fill", "none")
+        .attr("stroke", ink ? style.ink : style.paper).attr("stroke-linecap", "round")
+        .attr("stroke-width", ink ? Math.min(1.1, 0.4 + 0.02 * w) : Math.min(3.2, 0.55 + 0.082 * w) + (o.gaps ? 0.08 * w : 0)), 0.9);
+    },
+    labels(sheet, sx, sy, move, fill) {
+      if (o.labels == null) return;
+      const at = ([x, y]) => [sx(x * FINE), sy(y * FINE)];
+      if (named) nameRegions({ cells, region, fill, wide: wide(sx) }, sheet, at, move);
+      else labelHexagons(rows.map((r) => r[o.labels]), { o, middles, fill, wide: wide(sx) }, sheet, at, move);
+    } };
+  return (opts, shared) => {
+    // names on the regions say what the key would
+    const legend = named && given !== null && (opts.legend === undefined || String(opts.legend).toLowerCase() === "auto") ? { legend: null } : {};
+    const all = { ...opts, ...legend, labels: null, rotate: 0, north: false, scalebar: false };
+    return compose([{ hex, o: all }], all, shared);
+  };
+}
+
+/** The rows to draw and the [col, row] of each. */
+function hexCells(data, o) {
+  const shapes = data?.type || data?.[0]?.type === "Feature";
+  if (o.layout == null) {
+    if (Array.isArray(data) && !shapes) {
+      throw new JuneError('june.hexmap needs shapes to work out the layout, as GeoJSON; or give the positions in the data with layout: ["col", "row"]');
+    }
+    const list = features(data, "data", true);
+    const rows = list.map((f) => f.properties ?? {});
+    if (list.some((f) => !["Polygon", "MultiPolygon"].includes(f.geometry.type))) {
+      throw new JuneError("june.hexmap draws one hexagon per polygon; these data are not polygons");
+    }
+    const groups = o.region == null ? null : rows.map((r) => (missing(r[column(rows, o.region, "region")]) ? null : r[o.region]));
+    const areas = list.map(({ geometry: { type, coordinates } }) => (type === "Polygon" ? [coordinates] : coordinates));
+    return { rows, cells: place(areas, Number(o.rotate ?? 0), groups) };
+  }
+  if (!Array.isArray(o.layout) || o.layout.length !== 2) throw new JuneError('layout: takes two columns, ["col", "row"]');
+  const all = shapes ? (data.features ?? [data].flat()).map((f) => f.properties ?? {}) : data;
+  for (const name of o.layout) numeric(all, column(all, name, "layout"), "layout");
+  const rows = filled(all, ...o.layout);
+  const cells = rows.map((r) => o.layout.map((name) => r[name]));
+  if (!cells.flat().every(Number.isInteger)) {
+    throw new JuneError("layout: columns must hold whole numbers; rows count down from the top, and odd rows sit half a hexagon to the right");
+  }
+  const seen = new Set();
+  for (const c of cells) {
+    if (seen.has(c.join())) throw new JuneError(`layout: puts two rows in one place, column ${c[0]} and row ${c[1]}`);
+    seen.add(c.join());
+  }
+  return { rows, cells };
+}
+
+function labelHexagons(values, { o, middles, fill, wide }, sheet, at, move) {
+  const known = values.filter((v) => !missing(v));
+  const numbers = known.every((v) => typeof v === "number");
+  const say = numbers ? textFormat(o.label_format ?? `,.${labelDecimals(known)}f`) : o.label_format ? textFormat(o.label_format) : String;
+  const texts = values.map((v) => (missing(v) ? "" : say(v)));
+  const usual = style.size - 1;
+  const longest = d3.greatest(texts, (t) => textWidth(t, usual)) ?? "";
+  const size = Math.min(usual, (usual * 0.88 * wide) / Math.max(1e-9, textWidth(longest, usual)));
+  if (size < 6) {
+    throw new JuneError(`labels: "${o.labels}" don't fit in the hexagons: "${longest}" would be smaller than 6 pt. Use a larger width:, `
+      + "a column of short names, or a shorter label_format:");
+  }
+  texts.forEach((t, i) => {
+    const [x, y] = at(middles[i]);
+    move.fade(write(sheet, t, x, y + 0.33 * size, { size, kind: "value", fill: textOn(fill[i]) }), 1);
+  });
+}
+
+/** Each region's name on the row of hexagons nearest its middle that is long enough. */
+function nameRegions({ cells, region, fill, wide }, sheet, at, move) {
+  const size = style.size + 0.5;
+  for (const name of new Set(region.filter((r) => r !== ""))) {
+    const own = d3.sort(cells.filter((_, i) => region[i] === name), (c) => c[1], (c) => c[0]);
+    const [mx, my] = [0, 1].map((k) => d3.mean(own, (c) => middleOf(c)[k]));
+    const need = (textWidth(String(name), size) + 10) / wide;
+    const runs = [];
+    for (const [q, r] of own) {
+      const last = runs.at(-1)?.at(-1);
+      if (last && last[1] === r && last[0] === q - 1) runs.at(-1).push([q, r]);
+      else runs.push([[q, r]]);
+    }
+    const spots = runs.map((run) => {
+      const [[a, y], [b]] = [middleOf(run[0]), middleOf(run.at(-1))];
+      const slack = (b - a) / 2 + 0.5 - need / 2;
+      const mid = (a + b) / 2;
+      const x = Math.min(Math.max(mx, mid - slack), mid + slack);
+      return { slack, x, y, far: Math.hypot(x - mx, y - my) };
+    }).filter((s) => s.slack >= 0);
+    if (!spots.length) {
+      throw new JuneError(`the name "${name}" is wider than its region. Use a larger width: or shorter names, or leave labels: out to get a legend`);
+    }
+    const { x, y } = d3.least(spots, (s) => s.far);
+    const under = fill[region.indexOf(name)];
+    const [px, py] = at([x, y]);
+    // a thick edge in the region's colour hides the lines behind the letters
+    move.fade(write(sheet, String(name), px, py + 0.33 * size, { size, kind: "value", fill: textOn(under) })?.attr("stroke", under).attr("stroke-width", 6)
+      .attr("stroke-linejoin", "round").attr("paint-order", "stroke"), 1);
+  }
 }
 
 /** Colours for a category column: those of an earlier map for the same column, then the palette's next ones. */

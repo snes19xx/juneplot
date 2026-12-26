@@ -30,7 +30,7 @@ function axisTicks(axis, length) {
   return { major, minor, labels: major.map(axis.format ? textFormat(axis.format) : numberFormat(major, axis.plain)) };
 }
 
-/** Crowded x labels: names break at spaces, then turn 45 degrees; numbers keep every second or third. */
+/** Crowded x labels: names break into up to three lines, then turn 45 degrees; numbers keep every second or third. */
 function fitLabels(tx, sx, names, size) {
   const crowded = (lines) => {
     const shown = lines.map((l, i) => [sx(tx.major[i]), d3.max(l, (t) => textWidth(t, size)) / 2]).filter(([, half]) => half);
@@ -39,11 +39,19 @@ function fitLabels(tx, sx, names, size) {
   const plain = tx.labels.map((t) => [t]);
   if (!crowded(plain)) return { lines: plain, turn: 0 };
   if (names) {
-    const split = tx.labels.map((t) => t.split(" "));
-    return crowded(split) ? { lines: plain, turn: -45 } : { lines: split, turn: 0 };
+    const step = d3.min(d3.pairs(tx.major), ([a, b]) => sx(b) - sx(a));
+    const split = tx.labels.map((t) => wrapped(t, step - 3.6, size));
+    // turned names need a line's height between them; tight ones are reported
+    const apart = step * Math.SQRT1_2;
+    return crowded(split) || split.some((l) => l.length > 3) ? { lines: plain, turn: -45, tight: apart < size } : { lines: split, turn: 0 };
   }
   const every = [2, 3, 4].find((k) => !crowded(plain.map(([t], i) => [i % k ? "" : t]))) ?? 4;
   return { lines: plain.map(([t], i) => [i % every ? "" : t]), turn: 0 };
+}
+
+/** Leave out a first date that would run into the lowest y label. */
+function clearCorner(fit, tx, sx, size) {
+  if (tx.major.length > 2 && sx(tx.major[0]) - textWidth(fit.lines[0][0], size) / 2 < sx.range()[0] - 2) fit.lines[0] = [""];
 }
 
 // empty corners
@@ -195,7 +203,8 @@ export function layout(spec, w, h, panel = null) {
     const oneRow = barBelow > 0 && under && bar.w + 24 + under.w <= pw;
     const [tx, ty] = [axisTicks(x, pw), axisTicks(y, ph)];
     const sx = d3.scaleLinear(x.lim, [m.left, m.left + pw]);
-    const fit = panel || spec.bare ? fitLabels(tx, sx, !!x.names, small) : { lines: tx.labels.map((t) => [t]), turn: 0 };
+    const fit = fitLabels(tx, sx, !!x.names, small);
+    if (x.dates) clearCorner(fit, tx, sx, small);
     // the first map's row is nearest the chart
     const inline = together(keys.filter((k) => k.legend === "inline").map((k) => keyLegend(keyItems(k), pw, null, k.legendTitle ?? ""))
       .toReversed(), 8);
@@ -325,7 +334,10 @@ export function paint(sheet, l, x0, y0) {
   const tick = { size: small, fill: style.muted, kind: "tick" };
   fit.lines.forEach((lines, i) => {
     const at = sx(tx.major[i]);
-    if (fit.turn) write(sheet, lines[0], at + 0.35 * small, bottom + 3.5 + 0.6 * small, { ...tick, anchor: "end", turn: fit.turn });
+    if (fit.turn) {
+      write(sheet, lines[0], at + 0.35 * small, bottom + 3.5 + 0.6 * small, { ...tick, anchor: "end", turn: fit.turn });
+      if (fit.tight) sheet.boxes.at(-1).turned = false;
+    }
     else lines.forEach((t, k) => write(sheet, t, at, bottom + 3.5 + (0.75 + 1.2 * k) * small, tick));
   });
   ty.labels.forEach((t, i) => write(sheet, t, left - 3.5, sy(ty.major[i]) + 0.32 * small, { ...tick, anchor: "end" }));

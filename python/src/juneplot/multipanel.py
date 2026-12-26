@@ -2,7 +2,6 @@
 
 import io
 import math
-import re
 from pathlib import Path
 
 import matplotlib as mpl
@@ -48,7 +47,7 @@ class MultiPanel(C.Figure):
     def check(self):
         problems = []
         for i, f in enumerate(self.panels, 1):
-            problems += [f"panel {i}: {s}" for s in f.check() if not _only_turned(s, f.turned)]
+            problems += [f"panel {i}: {s}" for s in f.check()]
         for part, x, y in self.parts:
             if isinstance(part, _Strip) and (x < 0 or x + part.w > self.size[0] + 0.01):
                 problems.append(f"{part.name} runs off the figure edge")
@@ -94,12 +93,6 @@ class MultiPanel(C.Figure):
         fig.axes[0].set_axis_off()
         plt.show()
         return self
-
-
-def _only_turned(problem, turned):
-    """Two tick labels, one at 45 degrees: their upright boxes cross, their ink does not."""
-    m = re.fullmatch(r"tick '(.*)' touches tick '(.*)'", problem)
-    return bool(m) and not turned.isdisjoint(m.groups())
 
 
 def _image(fig, dpi, **kw):

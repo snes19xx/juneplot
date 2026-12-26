@@ -217,7 +217,7 @@ D3_ERRORS = [(code, code) for code in [
 ]]
 
 TILES = {"bar": "bar_grouped", "dot": "dot", "line": "line", "scatter": "scatter_fit", "histogram": "histogram_kde", "box": "box",
-         "raincloud": "raincloud", "ridgeline": "ridgeline", "dumbbell": "dumbbell", "heatmap": "heatmap", "multipanel": "multi_rows", "map": "map_rotated"}
+         "raincloud": "raincloud", "ridgeline": "ridgeline", "dumbbell": "dumbbell", "heatmap": "heatmap", "multipanel": "multi_rows", "map": "map_rotated", "hexmap": "hexmap"}
 
 
 def catalogue(what):
@@ -238,7 +238,7 @@ def link_button(href, label, icon, wash):
 
 
 def sec_start():
-    tiles = "".join(f'<a class="tile" href="#{"" if k in ("map", "multipanel") else "c-"}{k}"><img src="img/tile_{v}.png" alt="" loading="lazy">'
+    tiles = "".join(f'<a class="tile" href="#{"" if k in ("map", "hexmap", "multipanel") else "c-"}{k}"><img src="img/tile_{v}.png" alt="" loading="lazy">'
                     f"<span>{k}</span></a>" for k, v in TILES.items())
     return "".join([
         '<header class="top"><h1>juneplot</h1>',
@@ -334,7 +334,7 @@ def signature(name):
     else:
         py = f"june.{name}({', '.join(first + [f'{q.name}={q.default!r}'.replace(chr(39), chr(34)) for q in rest] + (['...'] if more else []))})"
         named = [f for f in first if f != "data"] + [inline(f"{q.name}={q.default!r}") for q in rest]
-        rows = ("geojson, " if name == "map" else "rows, ") if "data" in first else ""
+        rows = ("geojson, " if name in ("map", "hexmap") else "rows, ") if "data" in first else ""
         js = f"june.{name}({rows}{{{', '.join(named + (['...'] if more else []) )}}})".replace("'", '"')
     return f'<div class="sign"><code class="py">{esc(py)}</code><code class="js">{esc(js)}</code></div>'
 
@@ -502,6 +502,8 @@ def sec_maps():
             ("base", "List of layers to draw in grey below the data."),
             ("outline", "Layer whose outer boundary is drawn on top of the data."),
             ("labels", "Column with names to print on the map. Names that don't fit are left out."),
+            ("region", "Column of groups of polygons. Thick borders are drawn between the groups."),
+            ("borders", 'Colour of the borders between regions: `"paper"` or `"ink"`. Default `"paper"`.'),
             ("extent", "Area to show: a layer, or a list with the west, south, east and north limits in the coordinates of the data."),
             ("inset", "Layer for a small overview map. The area of the main map is marked on it."),
             ("rotate", "Rotation in degrees, anticlockwise. Default 0."),
@@ -548,6 +550,27 @@ def sec_maps():
           "Each map takes the next colours of the palette, unless it has a `palette` of its own. Maps coloured by the same column share colours and "
           "a legend."),
         example("map_overlay", "Points over a map of polygons."),
+        h(3, "hexmap", "Hex map"),
+        signature("hexmap"),
+        p("Draws each polygon as one hexagon. All hexagons have the same size, so small areas are as visible as large ones. The hexagons are placed "
+          "close to the position of their area and next to its neighbours where possible, so positions are approximate. Islands are placed "
+          "one cell away from the rest, and distant ones are moved closer. A hex map has no scale bar or north arrow."),
+        options([
+            ("region", "Column of groups, such as provinces. The areas of a group are kept together where possible, and thick borders are drawn between "
+                       "the groups."),
+            ("borders", 'Colour of the borders between regions: `"paper"` or `"ink"`. Default `"paper"`.'),
+            ("gaps", "`True` leaves space between the hexagons. Default `False`."),
+            ("labels", "Column to print in each hexagon. The column of `region` is printed once for each region, and replaces the legend; it can't be "
+                       "combined with colours from another column."),
+            ("label_format", 'Number format of the labels, such as `"{:.1f}"`.'),
+            ("layout", "Two columns of whole numbers with the column and row of each hexagon, to use your own layout. Rows are counted from the top, "
+                       "and odd rows are moved half a hexagon to the right. The data doesn't need shapes then."),
+            ("rotate", "Rotation of the map in degrees, anticlockwise, before the hexagons are placed. Default 0.")]),
+        p("`breaks`, `classes` and `center` are the same as in `june.map`."),
+        example("hexmap", "Numeric column, with borders between regions."),
+        example("hexmap_names", "Regions with their names."),
+        example("hexmap_values", "Values in the hexagons, and dark borders."),
+        example("hexmap_panels", "Map and hex map of the same data."),
         h(3, "map-panels", "Maps in a multipanel figure"),
         p("Maps can be combined with `june.multipanel`, with other maps or with charts. Maps with the same rotation share one north arrow, and "
           "maps of the same area share one scale bar. Maps of the same column share one legend. For different columns, set `legend` and "
@@ -760,15 +783,12 @@ def sec_python():
 
 def sec_issues():
     items = lambda *texts: "<ul>" + "".join(f"<li>{md(t)}</li>" for t in texts) + "</ul>"  # noqa: E731
-    scatter = "`june.scatter` does not accept dates."
-    text = "A line chart prints every label of dates that are stored as text, and they overlap. Convert the column to dates first, with "
     return "".join([
         h(2, "issues", "Known issues"),
         only("py", items(
-            scatter, text + "`pd.to_datetime`.",
             "If text appears in DejaVu Serif after the fonts are installed, the matplotlib font cache is out of date. Pass the font folder to "
             '`june.use(fonts="path/to/fonts")`.')),
-        only("js", items(scatter, text + "`d3.autoType` or `new Date`.")),
+        only("js", p("No known issues.")),
     ])
 
 

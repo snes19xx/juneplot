@@ -20,7 +20,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from to_d3 import to_d3  # noqa: E402
 
-from juneplot import charts, core  # noqa: E402
+from juneplot import charts, core, hexgrid  # noqa: E402
 
 rng = np.random.default_rng(4)
 out = {k: [] for k in ("nice", "bar", "grid", "spread", "bins", "kde", "breaks", "sigma", "methods", "ramps", "fits", "spearman")}
@@ -65,6 +65,17 @@ for n in (2, 3, 5, 12, 40, 200):
     out["spearman"].append([tied.tolist(), y.tolist(), *charts._spearman(tied, y)])
 for kind in ("sequential", "diverging"):
     out["ramps"] += [[p["id"], n, core.colors(p["id"], n)] for p in core.PALETTES[kind] for n in (5, 6, 9)]
+
+out["dates"] = [[t, None if (d := charts._date_of(t)) is None else d.isoformat() + ".000Z"] for t in (
+    "2024-03-01", "2024/3/1", "2024-03", "2024-02-30", "2024-13", "1 March 2024", "Mar 2024", "Sept. 3, 2024", "Marc 2024", "2024",
+    "2024-03-01 14:30", "2024-03-01T14:30:15Z", "2024-03-01T14:30:15.250-05:00", "2024-03-01T25:00", "3 Mar 4, 2024", "north")]
+out["hexmaps"] = []
+for name, rotate, region in (("toronto", -18, None), ("africa", 0, "region"), ("europe", 0, None), ("italy", 38, None), ("countries", 0, None)):
+    made = json.loads((DOCS / "maps" / f"{name}.geojson").read_text())["features"]
+    areas = [[[np.array(r, float)[:, :2] for r in p] for p in (q["coordinates"] if q["type"] == "MultiPolygon" else [q["coordinates"]])]
+             for q in (f["geometry"] for f in made)]
+    groups = [f["properties"][region] for f in made] if region else None
+    out["hexmaps"].append([name, rotate, region, hexgrid.place(areas, rotate, groups)])
 
 snippets = {}
 for group in (examples.CHARTS, examples.LEGENDS, examples.MULTI, examples.MAPS, examples.PAPERS):

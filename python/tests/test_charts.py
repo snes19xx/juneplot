@@ -438,13 +438,22 @@ def test_x_axis_ends_on_a_minor_grid_line_a_whole_cell_out():
     assert core.check(f.fig) == []
 
 
-def test_long_names_stay_vertical_and_the_check_suggests_orient_h(tmp_path):
+def test_long_names_break_into_lines_and_bars_stay_vertical(tmp_path):
     names = ["Reading a novel by the window", "Baking bread from scratch", "Watching an old film series",
              "Doing a large jigsaw puzzle", "Calling a friend for a long chat"]
     f = june.bar(pd.DataFrame({"k": names, "v": [64, 18, 41, 77, 29]}), "k", "v", ylabel="Share")
     assert f.ax.get_ylabel() == "Share" and len(f.ax.get_xticklabels()) == 5  # categories on x
+    assert all(1 <= t.get_text().count("\n") <= 2 for t in f.ax.get_xticklabels())
+    f.save(tmp_path / "long.png")
+
+
+def test_names_that_do_not_break_are_turned_and_too_many_are_refused(tmp_path):
+    f = june.bar(pd.DataFrame({"k": [f"neighbourhood-{i}" for i in range(12)], "v": range(1, 13)}), "k", "v")
+    assert {t.get_rotation() for t in f.ax.get_xticklabels()} == {45}
+    f.save(tmp_path / "turned.png")
+    f = june.bar(pd.DataFrame({"k": [f"category {i}" for i in range(70)], "v": 1}), "k", "v")
     with pytest.raises(core.LayoutError, match="orient='h'"):
-        f.save(tmp_path / "long.png")
+        f.save(tmp_path / "many.png")
 
 
 def test_ink_follows_dark_paper():
@@ -997,3 +1006,57 @@ def test_a_ridge_needs_values_that_differ():
     with pytest.raises(june.JuneError, match="'Dec'"):
         june.ridgeline(d, x="temp", y="month")
     assert june.ridgeline(d, x="temp", y="month", bandwidth=2).check() == []
+
+
+# dates
+
+def _days(n=40):
+    d = pd.DataFrame({"date": pd.date_range("2023-01-05", periods=n, freq="11D")})
+    return d.assign(y=np.arange(n) * 0.5 + 3 + np.sin(np.arange(n)), g=["a", "b"] * (n // 2))
+
+
+@pytest.mark.parametrize("form", ["%Y-%m-%d", "%Y/%m/%d", "%d %b %Y", "%B %d, %Y", "%Y-%m-%dT%H:%M:%SZ"])
+def test_dates_written_as_text_are_read(form):
+    d = _days()
+    d["when"] = d.date.dt.strftime(form)
+    for draw in (june.line, june.scatter):
+        f, plain = draw(d, "when", "y"), draw(d, "date", "y", xlabel="when")
+        assert f.ax.get_xlim() == pytest.approx(plain.ax.get_xlim())
+        assert f.check() == []
+
+
+def test_a_fit_on_dates_counts_days():
+    d = _days()
+    f = june.scatter(d, "date", "y", fit="linear", corr="spearman")
+    want = june.scatter(d.assign(day=(d.date - d.date.min()).dt.days), "day", "y", fit="linear", corr="spearman")
+    for k in ("slope", "intercept", "r2", "p", "rho"):
+        assert f.stats[0][k] == pytest.approx(want.stats[0][k], abs=1e-9)
+    assert f.check() == []
+    assert june.scatter(d, "date", "y", colour="g", fit="linear", fit_by_group=True).check() == []
+
+
+def test_dates_that_cannot_be_read_one_way():
+    d = _days()
+    with pytest.raises(june.JuneError, match="day or the month"):
+        june.line(d.assign(when=d.date.dt.strftime("%d/%m/%Y")), "when", "y")
+    with pytest.raises(june.JuneError, match="x='date'"):
+        june.scatter(d, "y", "date")
+    seasons = pd.DataFrame({"s": ["2010-11", "2011-12"], "y": [1, 2]})
+    assert [t.get_text() for t in june.line(seasons, "s", "y").ax.get_xticklabels()] == ["2010-11", "2011-12"]
+
+
+@pytest.mark.parametrize("width", ["full", "half"])
+def test_the_first_date_keeps_clear_of_the_y_labels(width):
+    assert june.line(_days(), "date", "y", width=width).check() == []
+
+
+def test_a_point_without_neighbours_is_drawn():
+    d = pd.DataFrame({"x": range(5), "y": [1, 2, np.nan, 3, np.nan]})
+    marks = [ln for ln in june.line(d, "x", "y").ax.lines if ln.get_marker() == "o"]
+    assert [ln.get_xdata().tolist() for ln in marks] == [[3]]
+
+
+def test_a_scatter_of_one_row_has_plain_ticks():
+    f = june.scatter(pd.DataFrame({"x": [5.0], "y": [8.7]}), "x", "y")
+    f.fig.canvas.draw()
+    assert "5.0" in [t.get_text() for t in f.ax.get_xticklabels()] and f.check() == []
